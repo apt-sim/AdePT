@@ -627,6 +627,16 @@ std::unique_ptr<GPUstate, GPUstateDeleter> InitializeGPU(int trackCapacity, int 
   }
 #endif
 
+#ifdef __HIP__
+  // HIP maps streams onto GPU_MAX_HW_QUEUES in-order hardware queues (default 4): a stream waiting on an event also
+  // stalls the streams sharing its queue. The transport creates 10 streams; 8 queues run as fast as 10 (RX 7900 XTX)
+  // and each queue costs scratch memory for the device stack.
+  if (const char *queues = std::getenv("GPU_MAX_HW_QUEUES"); queues == nullptr || std::atoi(queues) < 8) {
+    std::cerr << "AdePT: GPU_MAX_HW_QUEUES is " << (queues ? queues : "unset (default 4)")
+              << "; the 10 transport streams need at least 8 hardware queues, set GPU_MAX_HW_QUEUES=8\n";
+  }
+#endif
+
   // Create a stream to synchronize kernels of all particle types.
   ADEPT_DEVICE_API_CALL(StreamCreate(&gpuState.stream));
 
