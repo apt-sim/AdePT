@@ -16,7 +16,7 @@
 #include <AdePT/transport/woodcock/WoodcockData.hh>
 
 #include <VecGeom/base/Config.h>
-#include <VecGeom/management/CudaManager.h> // forward declares vecgeom::cxx::VPlacedVolume
+#include <VecGeom/management/DeviceManager.h> // forward declares vecgeom::cxx::VPlacedVolume
 
 #include <condition_variable>
 #include <mutex>
