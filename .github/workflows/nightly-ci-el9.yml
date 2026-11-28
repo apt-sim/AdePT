@@ -5,7 +5,8 @@ name: Nightly CI (EL9)
 
 on:
   schedule:
-    - cron: '0 1 * * *'
+    # 22:51 Geneva time in winter, 23:51 in summer. Off the full hour, where GitHub delays scheduled runs most
+    - cron: '51 21 * * *'
   workflow_dispatch:
 
 permissions:
