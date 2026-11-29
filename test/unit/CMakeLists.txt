@@ -87,7 +87,10 @@ set(ADEPT_TRANSPORT_GTESTS
 )
 
 if(ADEPT_STEPPINGACTION STREQUAL "ATLAS")
-  list(APPEND ADEPT_TRANSPORT_GTESTS test_atlas_truth_selection.cu)
+  list(APPEND ADEPT_TRANSPORT_GTESTS
+    test_atlas_truth_selection.cu
+    test_atlas_kill_regions.cu   # Kills of Athena's kill-only fast simulation models
+  )
 endif()
 
 set(ADEPT_TRANSPORT_UTILITIES

@@ -5,6 +5,7 @@
 
 #include <AdePT/AdePTBuildFlags.hh>
 
+#include <AdePT/transport/config/ATLASSteppingActionParams.hh>
 #include <AdePT/transport/config/CMSSteppingActionParams.hh>
 #include <AdePT/transport/config/LHCbSteppingActionParams.hh>
 
@@ -20,7 +21,9 @@ namespace adept {
 using SteppingActionParamsT = CMSSteppingActionParams;
 #elif ADEPT_STEPACTION_TYPE == 2
 using SteppingActionParamsT = LHCbSteppingActionParams;
+#elif ADEPT_STEPACTION_TYPE == 3
+using SteppingActionParamsT = ATLASSteppingActionParams;
 #else
-using SteppingActionParamsT = EmptySteppingActionParams; // NONE, and ATLAS, which has no parameters
+using SteppingActionParamsT = EmptySteppingActionParams; // NONE
 #endif
 } // namespace adept

@@ -212,7 +212,7 @@ TEST(AdePTGeometryBridge, InitVolAuxDataIncludesAllReplicatedWdtRoots)
   CMSSteppingActionConfig cmsConfig;
   adeptint::WDTHostRaw wdtRaw;
 
-  AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData, &hepEmTM, gpuRegions, cmsConfig, wdtRaw);
+  AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData, &hepEmTM, gpuRegions, cmsConfig, {}, wdtRaw);
 
   const auto regionRoots = wdtRaw.regionToRootIndices.find(wdtRegion.GetInstanceID());
   ASSERT_NE(regionRoots, wdtRaw.regionToRootIndices.end());
@@ -310,7 +310,7 @@ struct NestedWdtGeometry {
   {
     aux.resize(vecgeom::GeoManager::Instance().GetRegisteredVolumesCount());
     adeptint::WDTHostRaw raw;
-    AdePTGeometryBridge::InitVolAuxData(aux.data(), &hepEmData, trackingManager.get(), gpuRegions, {}, raw);
+    AdePTGeometryBridge::InitVolAuxData(aux.data(), &hepEmData, trackingManager.get(), gpuRegions, {}, {}, raw);
     return raw;
   }
 };
@@ -445,8 +445,27 @@ TEST(AdePTGeometryBridge, RejectsMixedCMSDeadRegionsInWdtEnvelope)
     cmsConfig.deadRegions = {deadRegion->GetName()};
     adeptint::WDTHostRaw raw;
     EXPECT_DEATH(AdePTGeometryBridge::InitVolAuxData(aux.data(), &geometry.hepEmData, geometry.trackingManager.get(),
-                                                     gpuRegions, cmsConfig, raw),
+                                                     gpuRegions, cmsConfig, {}, raw),
                  "WDTEnvelopeContainsCMSDeadRegion");
+  }
+}
+#endif
+
+#if defined(ADEPT_STEPACTION_TYPE) && (ADEPT_STEPACTION_TYPE == 3)
+TEST(AdePTGeometryBridge, RejectsMixedATLASKillRegionsInWdtEnvelope)
+{
+  NestedWdtGeometry geometry;
+  std::vector<adeptint::VolAuxData> aux(vecgeom::GeoManager::Instance().GetRegisteredVolumesCount());
+  const std::set<G4Region const *> gpuRegions{&geometry.worldRegion, &geometry.regionA, &geometry.regionB,
+                                              &geometry.regionC};
+  // Check both a kill-region grandchild under a live root and live descendants under a kill-region root.
+  for (const auto *killRegion : {&geometry.regionC, &geometry.regionA}) {
+    ATLASSteppingActionConfig atlasConfig;
+    atlasConfig.deadMaterialShowerRegions = {killRegion->GetName()};
+    adeptint::WDTHostRaw raw;
+    EXPECT_DEATH(AdePTGeometryBridge::InitVolAuxData(aux.data(), &geometry.hepEmData, geometry.trackingManager.get(),
+                                                     gpuRegions, {}, atlasConfig, raw),
+                 "WDTEnvelopeContainsATLASKillRegion");
   }
 }
 #endif
@@ -499,17 +518,18 @@ TEST(AdePTGeometryBridge, UsesResolvedGPURegionSet)
   adeptint::WDTHostRaw wdtRaw;
   std::vector<adeptint::VolAuxData> volAuxData(vecgeom::GeoManager::Instance().GetRegisteredVolumesCount());
 
-  AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData.hepEmData, &hepEmTM, gpuRegions, cmsConfig, wdtRaw);
+  AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData.hepEmData, &hepEmTM, gpuRegions, cmsConfig, {},
+                                      wdtRaw);
 
   EXPECT_EQ(volAuxData[vgWorld->GetLogicalVolume()->id()].fGPUregionId, worldRegion.GetInstanceID());
   EXPECT_EQ(volAuxData[vgCPUVolume->GetLogicalVolume()->id()].fGPUregionId, -1);
 }
 
-#if defined(ADEPT_STEPACTION_TYPE) && (ADEPT_STEPACTION_TYPE == 1)
+#if defined(ADEPT_STEPACTION_TYPE) && (ADEPT_STEPACTION_TYPE == 1 || ADEPT_STEPACTION_TYPE == 3)
 namespace {
-// Minimal two-volume geometry for the CMS stepping action configuration tests. The returned pair holds the VecGeom
+// Minimal two-volume geometry for the CMS and ATLAS stepping action tests. The returned pair holds the VecGeom
 // logical-volume ids of the world and the inner volume.
-std::pair<int, int> BuildCMSConfigGeometry(G4Region &worldRegion, G4Region &innerRegion, const char *prefix)
+std::pair<int, int> BuildTwoRegionGeometry(G4Region &worldRegion, G4Region &innerRegion, const char *prefix)
 {
   G4GeometryManager::GetInstance()->OpenGeometry();
   vecgeom::GeoManager::Instance().Clear();
@@ -548,7 +568,9 @@ std::pair<int, int> BuildCMSConfigGeometry(G4Region &worldRegion, G4Region &inne
   return {vgWorld->GetLogicalVolume()->id(), vgInner->GetLogicalVolume()->id()};
 }
 } // namespace
+#endif
 
+#if defined(ADEPT_STEPACTION_TYPE) && (ADEPT_STEPACTION_TYPE == 1)
 // CMS stepping action: the configuration's region names are resolved into the per-volume flags and the gamma Russian
 // roulette survival probability. Regions missing from the geometry are ignored, except for the dead regions.
 TEST(AdePTGeometryBridge, FillsCMSSteppingActionVolAuxData)
@@ -556,7 +578,7 @@ TEST(AdePTGeometryBridge, FillsCMSSteppingActionVolAuxData)
   GeometryCleanup cleanup;
   G4Region worldRegion("cms_aux_world_region");
   G4Region innerRegion("cms_aux_inner_region");
-  const auto [worldId, innerId] = BuildCMSConfigGeometry(worldRegion, innerRegion, "cms_aux");
+  const auto [worldId, innerId] = BuildTwoRegionGeometry(worldRegion, innerRegion, "cms_aux");
 
   SingleMatCutHepEmData hepEmData;
   G4HepEmTrackingManagerSpecialized hepEmTM;
@@ -569,7 +591,8 @@ TEST(AdePTGeometryBridge, FillsCMSSteppingActionVolAuxData)
   cmsConfig.gammaRussianRoulette                  = {{"cms_aux_world_region", 0.3}, {"cms_aux_missing_region", 0.5}};
   cmsConfig.gammaRussianRouletteRestrictedRegions = {"cms_aux_world_region"};
 
-  AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData.hepEmData, &hepEmTM, gpuRegions, cmsConfig, wdtRaw);
+  AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData.hepEmData, &hepEmTM, gpuRegions, cmsConfig, {},
+                                      wdtRaw);
 
   EXPECT_FALSE(volAuxData[worldId].fCMSDeadRegion);
   EXPECT_FALSE(volAuxData[worldId].fCMSLowDensityRegion);
@@ -587,7 +610,7 @@ TEST(AdePTGeometryBridge, RejectsCMSGammaRouletteProbabilityTooCloseToOne)
   GeometryCleanup cleanup;
   G4Region worldRegion("cms_rr_world_region");
   G4Region innerRegion("cms_rr_inner_region");
-  BuildCMSConfigGeometry(worldRegion, innerRegion, "cms_rr");
+  BuildTwoRegionGeometry(worldRegion, innerRegion, "cms_rr");
 
   SingleMatCutHepEmData hepEmData;
   G4HepEmTrackingManagerSpecialized hepEmTM;
@@ -599,10 +622,62 @@ TEST(AdePTGeometryBridge, RejectsCMSGammaRouletteProbabilityTooCloseToOne)
   cmsConfig.gammaRussianRoulette = {{"cms_rr_world_region", 1.0 - 1e-9}};
 
   EXPECT_THROW(AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData.hepEmData, &hepEmTM, gpuRegions,
-                                                   cmsConfig, wdtRaw),
+                                                   cmsConfig, {}, wdtRaw),
                std::runtime_error);
 }
 #endif // CMS stepping action
+
+#if defined(ADEPT_STEPACTION_TYPE) && (ADEPT_STEPACTION_TYPE == 3)
+// ATLAS stepping action: the configuration's region names are resolved into the per-volume flags.
+TEST(AdePTGeometryBridge, FillsATLASSteppingActionVolAuxData)
+{
+  GeometryCleanup cleanup;
+  G4Region worldRegion("atlas_aux_world_region");
+  G4Region innerRegion("atlas_aux_inner_region");
+  const auto [worldId, innerId] = BuildTwoRegionGeometry(worldRegion, innerRegion, "atlas_aux");
+
+  SingleMatCutHepEmData hepEmData;
+  G4HepEmTrackingManagerSpecialized hepEmTM;
+  std::set<G4Region const *> gpuRegions{&worldRegion, &innerRegion};
+  adeptint::WDTHostRaw wdtRaw;
+  std::vector<adeptint::VolAuxData> volAuxData(vecgeom::GeoManager::Instance().GetRegisteredVolumesCount());
+
+  ATLASSteppingActionConfig atlasConfig;
+  atlasConfig.deadMaterialShowerRegions = {"atlas_aux_world_region"};
+  atlasConfig.deadRegions               = {"atlas_aux_inner_region"};
+
+  AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData.hepEmData, &hepEmTM, gpuRegions, {}, atlasConfig,
+                                      wdtRaw);
+
+  EXPECT_TRUE(volAuxData[worldId].fAtlasDeadMaterialShower);
+  EXPECT_FALSE(volAuxData[worldId].fAtlasDeadRegion);
+  EXPECT_FALSE(volAuxData[innerId].fAtlasDeadMaterialShower);
+  EXPECT_TRUE(volAuxData[innerId].fAtlasDeadRegion);
+}
+
+// A missing region is a configuration error: its tracks would not be killed.
+TEST(AdePTGeometryBridge, RejectsMissingATLASSteppingActionRegion)
+{
+  GeometryCleanup cleanup;
+  // Geant4's RegionStore also owns regions at process exit (including death-test exits).
+  std::unique_ptr<G4Region> worldOwner{new G4Region("atlas_missing_world_region")};
+  std::unique_ptr<G4Region> innerOwner{new G4Region("atlas_missing_inner_region")};
+  BuildTwoRegionGeometry(*worldOwner, *innerOwner, "atlas_missing");
+
+  SingleMatCutHepEmData hepEmData;
+  G4HepEmTrackingManagerSpecialized hepEmTM;
+  std::set<G4Region const *> gpuRegions{worldOwner.get(), innerOwner.get()};
+  adeptint::WDTHostRaw wdtRaw;
+  std::vector<adeptint::VolAuxData> volAuxData(vecgeom::GeoManager::Instance().GetRegisteredVolumesCount());
+
+  ATLASSteppingActionConfig atlasConfig;
+  atlasConfig.deadRegions = {"atlas_missing_region"};
+
+  EXPECT_DEATH(AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData.hepEmData, &hepEmTM, gpuRegions, {},
+                                                   atlasConfig, wdtRaw),
+               "atlas_missing_region not found");
+}
+#endif // ATLAS stepping action
 
 // G4-to-VecGeom handoff for flattened replicas: a Geant4 history in replica
 // copy 2 must choose the same VecGeom slice as an equivalent explicit-placement
@@ -1202,6 +1277,6 @@ TEST(AdePTGeometryBridge, RejectsUnexpandedReplicaWithoutVecGeomCopies)
   adeptint::WDTHostRaw wdtRaw;
 
   EXPECT_THROW(
-      AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData, &hepEmTM, gpuRegions, cmsConfig, wdtRaw),
+      AdePTGeometryBridge::InitVolAuxData(volAuxData.data(), &hepEmData, &hepEmTM, gpuRegions, cmsConfig, {}, wdtRaw),
       std::runtime_error);
 }

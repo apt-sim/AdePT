@@ -248,8 +248,11 @@ struct LHCbAction {
 // the GPU. The current threshold and weight are intentionally hardcoded here to
 // match the Athena defaults until AdePT has an experiment-facing configuration
 // hook for these values.
+// The ATLAS stepping action is also the GPU implementation of Athena's kill-only
+// fast simulation models (SimpleFastKiller, DeadMaterialShower), configured by
+// Athena through ATLASSteppingActionConfig.
 struct ATLASAction {
-  using Params = EmptySteppingActionParams;
+  using Params = ATLASSteppingActionParams;
 
   static constexpr double kPhotonRussianRouletteThreshold = 0.5 * copcore::units::MeV;
   static constexpr float kPhotonRussianRouletteWeight     = 10.0f;
@@ -268,16 +271,44 @@ struct ATLASAction {
     return p2 * dirT2 >= kTruthMinPt * kTruthMinPt;
   }
 
-  __device__ __forceinline__ static void ElectronAction(bool &, double &, double &, vecgeom::Vector3D<double> const &,
-                                                        double const &, adeptint::VolAuxData const &,
-                                                        G4HepEmData const *, Params const &)
+  /// @brief GPU implementation of Athena's kill-only fast simulation models.
+  /// @details As Athena checks the trigger of a fast simulation model, the kill is evaluated at the start of every step
+  /// inside the region of the model, so a track is killed at the same point.
+  /// - Dead regions (SimpleFastKiller): every track is killed.
+  /// - DeadMaterialShower regions: behind the z cut, e+-, gamma (and hadrons, which never reach AdePT) up to
+  ///   HighEnergy are killed; in front of it, only e+- below LowEnergy.
+  ///
+  /// As in Athena, the killed energy is not deposited, and a killed positron does not annihilate.
+  __device__ __forceinline__ static void FastSimulationKill(bool &alive, double &eKin, bool charged,
+                                                            vecgeom::Vector3D<double> const &pos,
+                                                            adeptint::VolAuxData const &auxData, Params const &params)
   {
+    if (!alive) return;
+    bool kill = auxData.fAtlasDeadRegion;
+    if (auxData.fAtlasDeadMaterialShower) {
+      kill = fabs(pos.z()) >= params.deadMaterialShowerZCutoff ? eKin <= params.deadMaterialShowerHighEnergy
+                                                               : charged && eKin < params.deadMaterialShowerLowEnergy;
+    }
+    if (kill) {
+      alive = false;
+      eKin  = 0.;
+    }
   }
 
-  __device__ __forceinline__ static void GammaAction(bool &, double &, double &, vecgeom::Vector3D<double> const &,
-                                                     double const &, adeptint::VolAuxData const &, G4HepEmData const *,
-                                                     Params const &)
+  __device__ __forceinline__ static void ElectronAction(bool &alive, double &eKin, double &,
+                                                        vecgeom::Vector3D<double> const &pos, double const &,
+                                                        adeptint::VolAuxData const &auxData, G4HepEmData const *,
+                                                        Params const &params)
   {
+    FastSimulationKill(alive, eKin, /*charged=*/true, pos, auxData, params);
+  }
+
+  __device__ __forceinline__ static void GammaAction(bool &alive, double &eKin, double &,
+                                                     vecgeom::Vector3D<double> const &pos, double const &,
+                                                     adeptint::VolAuxData const &auxData, G4HepEmData const *,
+                                                     Params const &params)
+  {
+    FastSimulationKill(alive, eKin, /*charged=*/false, pos, auxData, params);
   }
 
   __device__ __forceinline__ static SecondaryDecision ClassifySecondary(TrackBase &parentTrack, ParticleType type,
