@@ -22,6 +22,9 @@ struct VolAuxData {
 #endif
 #if defined(ADEPT_STEPACTION_TYPE) && (ADEPT_STEPACTION_TYPE == 3)
   bool fAtlasPhotonRussianRoulette{false}; ///< ATLAS-only flag: apply photon Russian Roulette to gammas born here
+  bool fAtlasDeadRegion{false}; ///< ATLAS-only flag: tracks entering this volume are killed by the stepping action
+  /// ATLAS-only flag: the stepping action applies the kill of Athena's DeadMaterialShower in this volume
+  bool fAtlasDeadMaterialShower{false};
 #endif
 };
 

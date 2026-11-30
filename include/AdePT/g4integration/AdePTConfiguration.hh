@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <AdePT/g4integration/ATLASSteppingActionConfig.hh>
 #include <AdePT/g4integration/CMSSteppingActionConfig.hh>
 
 #include <algorithm>
@@ -71,6 +72,11 @@ public:
   void AddDeadRegionName(std::string name) { fCMSSteppingActionConfig.deadRegions.push_back(name); }
   /// @brief Replace the configuration of the CMS stepping action, including dead regions added with AddDeadRegionName.
   void SetCMSSteppingActionConfig(CMSSteppingActionConfig config) { fCMSSteppingActionConfig = std::move(config); }
+  /// @brief Replace the configuration of the ATLAS stepping action.
+  void SetATLASSteppingActionConfig(ATLASSteppingActionConfig config)
+  {
+    fATLASSteppingActionConfig = std::move(config);
+  }
   void SetVerbosity(int verbosity) { fVerbosity = verbosity; };
   void SetMillionsOfTrackSlots(double millionSlots) { fMillionsOfTrackSlots = millionSlots; }
   void SetMillionsOfHitSlots(double millionSlots) { fMillionsOfHitSlots = millionSlots; }
@@ -135,6 +141,7 @@ public:
   const std::vector<std::string> *GetCPURegionNames() const { return &fCPURegionNames; }
   const std::vector<std::string> &GetWDTRegionNames() const { return fWDTRegionNames; }
   const CMSSteppingActionConfig &GetCMSSteppingActionConfig() const { return fCMSSteppingActionConfig; }
+  const ATLASSteppingActionConfig &GetATLASSteppingActionConfig() const { return fATLASSteppingActionConfig; }
 
   // Temporary
   std::string GetVecGeomGDML() const { return fVecGeomGDML; }
@@ -172,6 +179,7 @@ private:
   std::vector<std::string> fCPURegionNames{};
   std::vector<std::string> fWDTRegionNames{};
   CMSSteppingActionConfig fCMSSteppingActionConfig{};
+  ATLASSteppingActionConfig fATLASSteppingActionConfig{};
 
   std::string fVecGeomGDML{""};
   std::string fCovfieBfieldFile{""};

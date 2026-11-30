@@ -426,7 +426,8 @@ void AdePTGeometryBridge::CheckGeometry(G4HepEmData const *hepEmData)
 void AdePTGeometryBridge::InitVolAuxData(adeptint::VolAuxData *volAuxData, G4HepEmData const *hepEmData,
                                          G4HepEmTrackingManagerSpecialized *hepEmTM,
                                          std::set<G4Region const *> const &gpuRegions,
-                                         CMSSteppingActionConfig const &cmsConfig, adeptint::WDTHostRaw &wdtRaw)
+                                         CMSSteppingActionConfig const &cmsConfig,
+                                         ATLASSteppingActionConfig const &atlasConfig, adeptint::WDTHostRaw &wdtRaw)
 {
   // Note: the hepEmTM must be passed explicitly here, since this is now a stateless
   // global bridge helper and therefore cannot reach any per-thread integration members.
@@ -474,6 +475,27 @@ void AdePTGeometryBridge::InitVolAuxData(adeptint::VolAuxData *volAuxData, G4Hep
 
 #if defined(ADEPT_STEPACTION_TYPE) && (ADEPT_STEPACTION_TYPE == 3)
   std::vector<bool> atlasPhotonRRInitialized(vecgeom::GeoManager::Instance().GetRegisteredVolumesCount(), false);
+
+  // ATLAS stepping action: resolve the region names of the configuration once on the host.
+  auto findATLASRegions = [](std::vector<std::string> const &regionNames) {
+    std::vector<G4Region const *> regions;
+    for (const std::string &regionName : regionNames) {
+      G4Region const *region = G4RegionStore::GetInstance()->GetRegion(regionName, false);
+      if (!region) {
+        G4Exception("AdePTGeometryBridge", "Invalid parameter", FatalErrorInArgument,
+                    ("Region of the ATLAS stepping action configuration: " + regionName + " not found\n").c_str());
+      }
+      regions.push_back(region);
+    }
+    return regions;
+  };
+  const auto atlasDeadRegions               = findATLASRegions(atlasConfig.deadRegions);
+  const auto atlasDeadMaterialShowerRegions = findATLASRegions(atlasConfig.deadMaterialShowerRegions);
+  auto atlasContains                        = [](std::vector<G4Region const *> const &regions, G4Region const *region) {
+    return std::find(regions.begin(), regions.end(), region) != regions.end();
+  };
+#else
+  (void)atlasConfig;
 #endif
 
   // Collect the GPU regions and first CPU region found inside each WDT envelope.
@@ -565,6 +587,20 @@ void AdePTGeometryBridge::InitVolAuxData(adeptint::VolAuxData *volAuxData, G4Hep
     } else if (atlasPhotonRRFlag != atlasPhotonRR) {
       G4cerr << "ATLAS photon Russian Roulette flag is inconsistent for logical volume '" << g4_lvol->GetName()
              << "': saw both LAr and non-LAr placed-volume names while building VolAuxData." << G4endl;
+    }
+
+    // ATLAS stepping action: per-volume part of the configuration.
+    auto &atlasAuxData                    = volAuxData[vg_lvol->id()];
+    atlasAuxData.fAtlasDeadRegion         = atlasContains(atlasDeadRegions, region);
+    atlasAuxData.fAtlasDeadMaterialShower = atlasContains(atlasDeadMaterialShowerRegions, region);
+    // WDT skips internal boundaries, so the ATLAS kill must stay the same throughout the envelope.
+    if (activeWDTRoot >= 0 && isGPURegion) {
+      G4Region const *rootRegion = wdtRootCandidates[activeWDTRoot].logicalVolume->GetRegion();
+      if (atlasAuxData.fAtlasDeadRegion != atlasContains(atlasDeadRegions, rootRegion) ||
+          atlasAuxData.fAtlasDeadMaterialShower != atlasContains(atlasDeadMaterialShowerRegions, rootRegion)) {
+        G4Exception("AdePTGeometryBridge::InitVolAuxData", "WDTEnvelopeContainsATLASKillRegion", FatalException,
+                    "Woodcock tracking cannot mix regions with different ATLAS kills in the same envelope.");
+      }
     }
 #endif
 
