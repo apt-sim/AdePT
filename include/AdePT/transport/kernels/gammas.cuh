@@ -39,19 +39,18 @@ using StepActionParam = adept::SteppingAction::Params;
 using adept::SteppingAction::SetSecondaryHostData;
 
 namespace adept::transport {
-// TransportGammas Interface
+// One step of the gamma in the given slot. The transport kernels call it per active slot.
 template <class SteppingActionT>
-__global__ void __launch_bounds__(256, 1)
-    TransportGammas(ParticleManager particleManager, Stats *InFlightStats, const StepActionParam params,
-                    AllowFinishOffEventArray allowFinishOffEvent, const TransportKernelOptions options)
+static __device__ __forceinline__ void GammaStep(ParticleManager &particleManager, const SlotManager::value_type slot,
+                                                 Stats *InFlightStats, const StepActionParam params,
+                                                 AllowFinishOffEventArray allowFinishOffEvent,
+                                                 const TransportKernelOptions options)
 {
   constexpr unsigned short maxSteps = 10'000;
   const bool returnAllSteps         = options.returnAllSteps;
   const bool returnLastStep         = options.returnLastStep;
   auto &slotManager                 = *particleManager.gammas.fSlotManager;
-  const int activeSize              = particleManager.gammas.ActiveSize();
-  for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < activeSize; i += blockDim.x * gridDim.x) {
-    const auto slot            = particleManager.gammas.ActiveAt(i);
+  {
     NeutralTrack &currentTrack = particleManager.gammas.TrackAt(slot);
 
     // Finish-on-CPU must happen before any interaction can create secondaries on the GPU.
@@ -62,7 +61,7 @@ __global__ void __launch_bounds__(256, 1)
       slotManager.MarkSlotForFreeing(slot);
 
       adept_step_recording::RecordFinishOnCPU(currentTrack, ParticleType::Gamma);
-      continue;
+      return;
     }
 
     auto navState             = currentTrack.navState;
@@ -113,7 +112,7 @@ __global__ void __launch_bounds__(256, 1)
           adept_step_recording::RecordZeroLengthGPUStep(currentTrack, ParticleType::Gamma, kAdePTTransportationProcess,
                                                         preStepEnergy, eKin, edep);
         }
-        continue;
+        return;
       }
     }
 
@@ -554,7 +553,20 @@ __global__ void __launch_bounds__(256, 1)
                                           secondaryData,                     // Secondary initialization data
                                           nSecondaries);                     // Number of secondaries
     }
-  } // end for loop over tracks
+  } // end of the step of this track
+}
+
+// TransportGammas Interface
+template <class SteppingActionT>
+__global__ void __launch_bounds__(256, 1)
+    TransportGammas(ParticleManager particleManager, Stats *InFlightStats, const StepActionParam params,
+                    AllowFinishOffEventArray allowFinishOffEvent, const TransportKernelOptions options)
+{
+  const int activeSize = particleManager.gammas.ActiveSize();
+  for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < activeSize; i += blockDim.x * gridDim.x) {
+    const auto slot = particleManager.gammas.ActiveAt(i);
+    GammaStep<SteppingActionT>(particleManager, slot, InFlightStats, params, allowFinishOffEvent, options);
+  }
 }
 
 } // namespace adept::transport
