@@ -37,11 +37,13 @@ using StepActionParam = adept::SteppingAction::Params;
 using adept::SteppingAction::SetSecondaryHostData;
 
 namespace adept::transport {
-// TransportGammasWoodcock Interface
+// One Woodcock-tracking step of the gamma in the given slot. The transport kernels call it per active slot.
 template <class SteppingActionT>
-__global__ void __launch_bounds__(256, 1)
-    TransportGammasWoodcock(ParticleManager particleManager, Stats *InFlightStats, const StepActionParam params,
-                            AllowFinishOffEventArray allowFinishOffEvent, const TransportKernelOptions options)
+static __device__ __forceinline__ void GammaWDTStep(ParticleManager &particleManager,
+                                                    const SlotManager::value_type slot, Stats *InFlightStats,
+                                                    const StepActionParam params,
+                                                    AllowFinishOffEventArray allowFinishOffEvent,
+                                                    const TransportKernelOptions options)
 {
   // Implementation of the gamma transport using Woodcock tracking. The implementation is taken from
   // Mihaly Novak's G4HepEm (https://github.com/mnovak42/g4hepem), see G4HepEmWoodcockHelper.hh/cc and
@@ -52,9 +54,7 @@ __global__ void __launch_bounds__(256, 1)
   const bool returnAllSteps         = options.returnAllSteps;
   const bool returnLastStep         = options.returnLastStep;
   auto &slotManager                 = *particleManager.gammasWDT.fSlotManager;
-  const int activeSize              = particleManager.gammasWDT.ActiveSize();
-  for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < activeSize; i += blockDim.x * gridDim.x) {
-    const auto slot            = particleManager.gammasWDT.ActiveAt(i);
+  {
     NeutralTrack &currentTrack = particleManager.gammasWDT.TrackAt(slot);
 
     // Finish-on-CPU must happen before any interaction can create secondaries on the GPU.
@@ -65,7 +65,7 @@ __global__ void __launch_bounds__(256, 1)
       slotManager.MarkSlotForFreeing(slot);
 
       adept_step_recording::RecordFinishOnCPU(currentTrack, ParticleType::Gamma);
-      continue;
+      return;
     }
 
     // Find the Woodcock tracking region index and root volume index
@@ -79,7 +79,7 @@ __global__ void __launch_bounds__(256, 1)
       if (!particleManager.gammas.EnqueueNext(slot)) {
         COPCORE_EXCEPTION("WDT fallback could not enqueue gamma");
       }
-      continue;
+      return;
     }
 
     // Setup of the advanced debug printouts
@@ -135,7 +135,7 @@ __global__ void __launch_bounds__(256, 1)
           adept_step_recording::RecordZeroLengthGPUStep(currentTrack, ParticleType::Gamma, kAdePTTransportationProcess,
                                                         preStepEnergy, eKin, edep);
         }
-        continue;
+        return;
       }
     }
 
@@ -751,7 +751,20 @@ __global__ void __launch_bounds__(256, 1)
                                           secondaryData,                     // Secondary initialization data
                                           nSecondaries);                     // Number of secondaries
     }
-  } // end for loop over tracks
+  } // end of the step of this track
+}
+
+// TransportGammasWoodcock Interface
+template <class SteppingActionT>
+__global__ void __launch_bounds__(256, 1)
+    TransportGammasWoodcock(ParticleManager particleManager, Stats *InFlightStats, const StepActionParam params,
+                            AllowFinishOffEventArray allowFinishOffEvent, const TransportKernelOptions options)
+{
+  const int activeSize = particleManager.gammasWDT.ActiveSize();
+  for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < activeSize; i += blockDim.x * gridDim.x) {
+    const auto slot = particleManager.gammasWDT.ActiveAt(i);
+    GammaWDTStep<SteppingActionT>(particleManager, slot, InFlightStats, params, allowFinishOffEvent, options);
+  }
 }
 
 } // namespace adept::transport

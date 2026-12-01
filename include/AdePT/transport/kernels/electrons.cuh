@@ -56,14 +56,15 @@ __device__ double GetVelocity(double eKin)
 
 namespace adept::transport {
 
-// Compute the physics and geometry step limit, transport the electrons while
+// Compute the physics and geometry step limit, transport the electron in the given slot while
 // applying the continuous effects and maybe a discrete process that could
-// generate secondaries.
+// generate secondaries. Does one step of one track; the transport kernels call it per active slot.
 template <bool IsElectron, class SteppingActionT>
-static __device__ __forceinline__ void TransportElectrons(ParticleManager &particleManager, Stats *InFlightStats,
-                                                          const StepActionParam params,
-                                                          AllowFinishOffEventArray allowFinishOffEvent,
-                                                          const TransportKernelOptions options)
+static __device__ __forceinline__ void ElectronStep(ParticleManager &particleManager,
+                                                    const SlotManager::value_type slot, Stats *InFlightStats,
+                                                    const StepActionParam params,
+                                                    AllowFinishOffEventArray allowFinishOffEvent,
+                                                    const TransportKernelOptions options)
 {
   constexpr unsigned short maxSteps = 10'000;
   constexpr int Charge              = IsElectron ? -1 : 1;
@@ -88,9 +89,7 @@ static __device__ __forceinline__ void TransportElectrons(ParticleManager &parti
   auto &electronsOrPositrons = (IsElectron ? particleManager.electrons : particleManager.positrons);
   SlotManager &slotManager   = *electronsOrPositrons.fSlotManager;
 
-  const int activeSize = electronsOrPositrons.ActiveSize();
-  for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < activeSize; i += blockDim.x * gridDim.x) {
-    const auto slot            = electronsOrPositrons.ActiveAt(i);
+  {
     ChargedTrack &currentTrack = electronsOrPositrons.TrackAt(slot);
 
     // Finish-on-CPU must happen before any interaction can create secondaries on the GPU.
@@ -102,7 +101,7 @@ static __device__ __forceinline__ void TransportElectrons(ParticleManager &parti
 
       adept_step_recording::RecordFinishOnCPU(currentTrack,
                                               IsElectron ? ParticleType::Electron : ParticleType::Positron);
-      continue;
+      return;
     }
 
     auto navState = currentTrack.navState;
@@ -158,7 +157,7 @@ static __device__ __forceinline__ void TransportElectrons(ParticleManager &parti
                                                         IsElectron ? ParticleType::Electron : ParticleType::Positron,
                                                         kAdePTTransportationProcess, preStepEnergy, eKin, actionEdep);
         }
-        continue;
+        return;
       }
     }
 
@@ -866,6 +865,22 @@ static __device__ __forceinline__ void TransportElectrons(ParticleManager &parti
                                           secondaryData,                     // Secondary initialization data
                                           nSecondaries);                     // Number of secondaries
     }
+  } // end of the step of this track
+}
+
+// Transport all active electrons or positrons by one step: grid-stride loop over the active queue.
+template <bool IsElectron, class SteppingActionT>
+static __device__ __forceinline__ void TransportElectrons(ParticleManager &particleManager, Stats *InFlightStats,
+                                                          const StepActionParam params,
+                                                          AllowFinishOffEventArray allowFinishOffEvent,
+                                                          const TransportKernelOptions options)
+{
+  auto &electronsOrPositrons = (IsElectron ? particleManager.electrons : particleManager.positrons);
+  const int activeSize       = electronsOrPositrons.ActiveSize();
+  for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < activeSize; i += blockDim.x * gridDim.x) {
+    const auto slot = electronsOrPositrons.ActiveAt(i);
+    ElectronStep<IsElectron, SteppingActionT>(particleManager, slot, InFlightStats, params, allowFinishOffEvent,
+                                              options);
   }
 }
 
