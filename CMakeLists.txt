@@ -16,8 +16,9 @@ project(AdePT
 set(ADEPT_VECGEOM_MIN_VERSION 2.2.1)
 
 # Set versions of G4VG and covfie that are pulled in the CMake configuration
-set(ADEPT_G4VG_VERSION 1.0.7)
-set(ADEPT_G4VG_TAG v${ADEPT_G4VG_VERSION})
+set(ADEPT_G4VG_VERSION 1.0.8)
+# G4VG master after v1.0.8, which supports VecGeom 2.3 (G4VG PR 51); move to v1.1.0 once tagged
+set(ADEPT_G4VG_TAG 9ce1c8d53f3d89344dfd7f3a93313664b00d048c)
 set(ADEPT_COVFIE_TAG_VERSION 0.15.5)
 set(ADEPT_COVFIE_TAG v${ADEPT_COVFIE_TAG_VERSION})
 # covfie tag v0.15.5 still exports CMake package version 0.15.3.
