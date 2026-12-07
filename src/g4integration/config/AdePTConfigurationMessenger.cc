@@ -186,7 +186,8 @@ AdePTConfigurationMessenger::AdePTConfigurationMessenger(AdePTConfiguration *ade
 
   fSetEnergyLossFluctuationCmd = std::make_unique<G4UIcmdWithABool>("/adept/SetEnergyLossFluctuation", this);
   fSetEnergyLossFluctuationCmd->SetGuidance(
-      "If true, this configures G4HepEm to use energy loss fluctuations. This affects both CPU and GPU transport"
+      "If true, this configures G4HepEm to use energy loss fluctuations. This affects both CPU and GPU transport. "
+      "If not set, the Geant4 setting is used. "
       "NOTE: This is only true for the AdePTPhysics in the examples! In all other physics lists the setting is"
       " taken directly from Geant4 and this parameter does not change it.");
 }

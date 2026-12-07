@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -128,7 +129,7 @@ public:
   bool GetValidateHandoff() const { return fValidateHandoff; }
   bool GetDirectHandoff() const { return fDirectHandoff; }
   bool GetMultipleStepsInMSCWithTransportation() const { return fSetMultipleStepsInMSCWithTransportation; }
-  bool GetEnergyLossFluctuation() const { return fSetEnergyLossFluctuation; }
+  std::optional<bool> GetEnergyLossFluctuation() const { return fSetEnergyLossFluctuation; }
   int GetNumThreads() const { return fNumThreads; };
   int GetVerbosity() const { return fVerbosity; };
   int GetCUDAStackLimit() const { return fCUDAStackLimit; }
@@ -167,7 +168,7 @@ private:
   bool fValidateHandoff{false};
   bool fDirectHandoff{false};
   bool fSetMultipleStepsInMSCWithTransportation{false};
-  bool fSetEnergyLossFluctuation{false};
+  std::optional<bool> fSetEnergyLossFluctuation; // unset: keep the Geant4 setting
   int fNumThreads{-1};
   int fVerbosity{0};
   int fCUDAStackLimit{0};

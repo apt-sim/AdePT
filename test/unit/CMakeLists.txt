@@ -110,6 +110,7 @@ set(ADEPT_G4_INTEGRATION_GTESTS
   test_returned_track_boundary.cpp # Regression test for zero-step CPU/GPU boundary handovers
   test_handoff_validation.cpp # Unit test for the handoff validation (/adept/validateHandoff)
   test_return_step_options.cpp # Unit test for freezing GPU return-step options
+  test_energy_loss_fluctuation.cpp # Regression test: AdePT physics keeps the Geant4 energy loss fluctuations
 )
 
 set(ADEPT_G4_INTEGRATION_UTILITIES)

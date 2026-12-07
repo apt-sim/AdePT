@@ -33,7 +33,10 @@ void G4EmStandardPhysics_AdePT::ConstructProcess()
   auto g4hepemconfig = fTrackingManager->GetG4HepEmConfig();
   g4hepemconfig->SetMultipleStepsInMSCWithTransportation(
       fAdePTConfiguration->GetMultipleStepsInMSCWithTransportation());
-  g4hepemconfig->SetEnergyLossFluctuation(fAdePTConfiguration->GetEnergyLossFluctuation());
+  // If not set, keep the Geant4 setting
+  if (const auto eLossFluct = fAdePTConfiguration->GetEnergyLossFluctuation()) {
+    g4hepemconfig->SetEnergyLossFluctuation(*eLossFluct);
+  }
 
   // Loop over all configured Woodcock regions and register them
   for (const auto &regionName : fAdePTConfiguration->GetWDTRegionNames()) {
