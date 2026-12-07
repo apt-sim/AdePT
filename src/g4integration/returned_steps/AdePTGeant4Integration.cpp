@@ -408,7 +408,13 @@ void AdePTGeant4Integration::ReturnDeferredTrack(std::span<const GPUStep> gpuSte
   assert(parentStep.fStepLimProcessId == kAdePTOutOfGPURegionProcess ||
          parentStep.fStepLimProcessId == kAdePTFinishOnCPUProcess);
   assert(parentStep.fTotalEnergyDeposit == 0.);
+  // Without HostTrackData, the returned track carries only its identity (see ProcessGPUStep).
   HostTrackData dummy;
+  if (!useHostData) {
+    const auto ids   = fHostTrackDataMapper->getG4Ids(parentStep.fTrackID, parentStep.fParentID);
+    dummy.g4id       = ids.g4id;
+    dummy.g4parentid = ids.g4parentid;
+  }
   HostTrackData &parentTData = useHostData ? fHostTrackDataMapper->get(parentStep.fTrackID) : dummy;
 
   auto *returnedParentTrack = MakeReturnedTrackFromStep(
@@ -497,7 +503,8 @@ G4Track *AdePTGeant4Integration::MakeReturnedTrackFromStep(GPUStep const &parent
     track->SetNextTouchableHandle(touchable);
   }
 #ifdef ADEPT_USE_ORIGINNAVSTATE
-  if (hostTData.g4id != 0) {
+  // A track without HostTrackData (gpuId 0 in the stand-in) has an ID, but no origin navigation state
+  if (hostTData.gpuId != 0) {
     track->SetOriginTouchableHandle(MakeTouchableFromNavState(hostTData.originNavState));
   }
 #endif
@@ -609,6 +616,14 @@ void AdePTGeant4Integration::ProcessGPUStep(std::span<const GPUStep> gpuSteps, b
   G4Track *returnedParentTrack = nullptr;
 
   HostTrackData dummy; // default constructed dummy if no advanced information is available
+  // Without HostTrackData, the step is replayed with the track's own Geant4 ID and its parent's, which stay the same
+  // for the whole event (HostTrackDataMapper::getG4Ids), so that sensitive detectors and user actions keep the steps
+  // of different tracks apart. They also identify the track if it is handed back to the CPU.
+  if (!useHostData) {
+    const auto ids   = fHostTrackDataMapper->getG4Ids(parentStep.fTrackID, parentStep.fParentID);
+    dummy.g4id       = ids.g4id;
+    dummy.g4parentid = ids.g4parentid;
+  }
 
   const bool callUserActions = (callUserTrackingAction || callUserSteppingAction);
 
@@ -718,9 +733,10 @@ void AdePTGeant4Integration::ProcessGPUStep(std::span<const GPUStep> gpuSteps, b
       nuclearReactionTrack->SetProperTime(parentStep.fProperTime);
       nuclearReactionTrack->SetWeight(parentStep.fTrackWeight);
       G4TouchableHandle postTouchable;
+      // Also without HostTrackData: the nuclear secondaries take this ID as their parent ID
+      nuclearReactionTrack->SetTrackID(parentTData.g4id);
+      nuclearReactionTrack->SetParentID(parentTData.g4parentid);
       if (useHostData) {
-        nuclearReactionTrack->SetTrackID(parentTData.g4id);
-        nuclearReactionTrack->SetParentID(parentTData.g4parentid);
         nuclearReactionTrack->SetCreatorProcess(parentTData.creatorProcess);
         nuclearReactionTrack->SetUserInformation(parentTData.userTrackInfo);
         nuclearReactionTrack->SetVertexPosition(parentTData.vertexPosition);
