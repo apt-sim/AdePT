@@ -226,3 +226,116 @@ TEST(HostTrackDataMapper, GetGPUIdFallsBackToG4IdForUnknownTracks)
   EXPECT_TRUE(mapper.getGPUId(42, gpuId));
   EXPECT_EQ(gpuId, 42u);
 }
+
+namespace {
+// GPU-born track IDs are random 64-bit numbers; IDs at or below INT_MAX are Geant4 IDs of tracks from the CPU.
+constexpr uint64_t kGPUBorn = UINT64_C(0xc000000000000001);
+constexpr int kMaxG4Id      = std::numeric_limits<int>::max();
+} // namespace
+
+TEST(HostTrackDataMapper, TracksWithoutHostDataGetTheirOwnG4Ids)
+{
+  HostTrackDataMapper mapper;
+  mapper.beginEvent(1, 8);
+
+  // A track from the CPU keeps its Geant4 ID, which is also its GPU ID, and so does its CPU parent.
+  const auto fromCPU = mapper.getG4Ids(37u, 5u);
+  EXPECT_EQ(fromCPU.g4id, 37);
+  EXPECT_EQ(fromCPU.g4parentid, 5);
+
+  // GPU-born tracks without HostTrackData get their own IDs. Their steps arrive interleaved, and each track must keep
+  // its ID for all its steps.
+  const int first  = mapper.getG4Ids(kGPUBorn, 37u).g4id;
+  const int second = mapper.getG4Ids(kGPUBorn + 1, 37u).g4id;
+  EXPECT_EQ(first, kMaxG4Id);
+  EXPECT_EQ(second, kMaxG4Id - 1);
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_EQ(mapper.getG4Ids(kGPUBorn + 1, 37u).g4id, second);
+    EXPECT_EQ(mapper.getG4Ids(kGPUBorn, 37u).g4id, first);
+  }
+  EXPECT_FALSE(mapper.contains(kGPUBorn)); // an ID, but no HostTrackData
+
+  // Tracks with HostTrackData share the counter, so the two kinds of IDs never collide.
+  EXPECT_EQ(mapper.create(kGPUBorn + 2).g4id, kMaxG4Id - 2);
+  EXPECT_EQ(mapper.getG4Ids(kGPUBorn + 3, 0u).g4id, kMaxG4Id - 3);
+
+  // The IDs belong to the event.
+  mapper.beginEvent(2, 8);
+  EXPECT_EQ(mapper.getG4Ids(kGPUBorn + 1, 0u).g4id, kMaxG4Id);
+}
+
+TEST(HostTrackDataMapper, ParentIdsMatchTheParentsOwnG4Id)
+{
+  HostTrackDataMapper mapper;
+  mapper.beginEvent(1, 8);
+
+  // Primaries and parents from the CPU.
+  EXPECT_EQ(mapper.getG4Ids(kGPUBorn, 0u).g4parentid, 0);
+  EXPECT_EQ(mapper.getG4Ids(kGPUBorn + 1, 5u).g4parentid, 5);
+
+  // A parent with HostTrackData.
+  const int withHostData = mapper.create(kGPUBorn + 2).g4id;
+  EXPECT_EQ(mapper.getG4Ids(kGPUBorn + 3, kGPUBorn + 2).g4parentid, withHostData);
+
+  // A parent without HostTrackData that is seen after its child: it keeps the ID the child gave it, and its own parent
+  // ID is resolved when it is first seen itself.
+  const auto child  = mapper.getG4Ids(kGPUBorn + 4, kGPUBorn + 5);
+  const auto parent = mapper.getG4Ids(kGPUBorn + 5, kGPUBorn);
+  EXPECT_EQ(child.g4parentid, parent.g4id);
+  EXPECT_EQ(parent.g4parentid, mapper.getG4Ids(kGPUBorn, 0u).g4id);
+  EXPECT_NE(parent.g4id, withHostData);
+}
+
+TEST(HostTrackDataMapper, RemovedParentsKeepTheirG4IdsWhenTracksLackHostData)
+{
+  HostTrackDataMapper mapper;
+  mapper.setTracksWithoutHostData(true);
+  mapper.beginEvent(1, 8);
+
+  // A GPU-born parent with HostTrackData can end, or go to the CPU, before the steps of its children without
+  // HostTrackData are replayed.
+  const int ended   = mapper.create(kGPUBorn).g4id;
+  const int retired = mapper.create(kGPUBorn + 1).g4id;
+  mapper.removeTrack(kGPUBorn);
+  mapper.retireToCPU(kGPUBorn + 1);
+  EXPECT_EQ(mapper.getG4Ids(kGPUBorn + 2, kGPUBorn).g4parentid, ended);
+  EXPECT_EQ(mapper.getG4Ids(kGPUBorn + 3, kGPUBorn + 1).g4parentid, retired);
+
+  // Tracks from the CPU need no entry: their GPU ID is their Geant4 ID.
+  mapper.create(7u, /*useNewId=*/false);
+  mapper.removeTrack(7u);
+  EXPECT_EQ(mapper.getG4Ids(kGPUBorn + 4, 7u).g4parentid, 7);
+
+  // The kept IDs belong to the event: in the next event, the same GPU ID is a new track.
+  mapper.beginEvent(2, 8);
+  EXPECT_NE(retired, kMaxG4Id);
+  EXPECT_EQ(mapper.getG4Ids(kGPUBorn + 1, 0u).g4id, kMaxG4Id);
+}
+
+TEST(HostTrackDataMapper, TrackWithoutHostDataGetsItsGPUIdBackAfterTheCPU)
+{
+  HostTrackDataMapper mapper;
+  mapper.beginEvent(1, 8);
+
+  // A GPU-born track without HostTrackData is handed back to the CPU with its Geant4 ID. When it is offloaded again,
+  // it must get its GPU ID back: the GPU ID seeds its random numbers.
+  const int id = mapper.getG4Ids(kGPUBorn, 0u).g4id;
+  mapper.retireToCPU(kGPUBorn);
+  uint64_t gpuId{};
+  EXPECT_TRUE(mapper.getGPUId(id, gpuId));
+  EXPECT_EQ(gpuId, kGPUBorn);
+  EXPECT_EQ(mapper.getG4Ids(kGPUBorn, 0u).g4id, id);
+
+  // If the CPU attached user information, it is offloaded with HostTrackData under the same ID.
+  auto &promoted = mapper.activateForGPU(kGPUBorn, id, /*haveReverse*/ true);
+  EXPECT_EQ(promoted.g4id, id);
+
+  // A track from the CPU needs no entry: getGPUId() falls back to GPU ID == Geant4 ID.
+  EXPECT_EQ(mapper.getG4Ids(37u, 0u).g4id, 37);
+  mapper.retireToCPU(37u);
+  EXPECT_FALSE(mapper.getGPUId(37, gpuId));
+  EXPECT_EQ(gpuId, 37u);
+
+  mapper.beginEvent(2, 8);
+  EXPECT_FALSE(mapper.getGPUId(id, gpuId));
+}

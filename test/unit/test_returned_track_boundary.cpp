@@ -31,14 +31,17 @@
 #include <G4TrackingManager.hh>
 #include <G4UserSteppingAction.hh>
 #include <G4UserTrackingAction.hh>
+#include <G4VSensitiveDetector.hh>
 #include <G4VUserDetectorConstruction.hh>
 #include <G4VUserPhysicsList.hh>
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -92,6 +95,30 @@ class TrajectoryRequestingTrackingAction : public G4UserTrackingAction {
 public:
   void PreUserTrackingAction(G4Track const *) override { fpTrackingManager->SetStoreTrajectory(1); }
 };
+
+/// Records the track and parent ID of every replayed step.
+class IdRecordingDetector : public G4VSensitiveDetector {
+public:
+  IdRecordingDetector() : G4VSensitiveDetector("replay_id_sd") {}
+
+  std::vector<std::pair<int, int>> ids; // (track ID, parent ID) per step
+
+protected:
+  G4bool ProcessHits(G4Step *step, G4TouchableHistory *) override
+  {
+    ids.emplace_back(step->GetTrack()->GetTrackID(), step->GetTrack()->GetParentID());
+    return true;
+  }
+};
+
+/// Removes a test sensitive detector from the shared geometry, also when an assertion fails.
+struct SensitiveDetectorGuard {
+  G4LogicalVolume *volume;
+  ~SensitiveDetectorGuard() { volume->SetSensitiveDetector(nullptr); }
+};
+
+// GPU-born track IDs are random 64-bit numbers; IDs at or below INT_MAX are Geant4 IDs of tracks from the CPU.
+constexpr uint64_t kGPUBorn = UINT64_C(0xc000000000000001);
 
 struct ReturnPath {
   ParticleType particle;
@@ -148,7 +175,8 @@ protected:
   }
 
   std::unique_ptr<G4Track> ReturnFromGPU(ReturnPath path, bool boundary, G4ThreeVector const &position,
-                                         bool useHostData = true, short process = kAdePTOutOfGPURegionProcess)
+                                         bool useHostData = true, short process = kAdePTOutOfGPURegionProcess,
+                                         uint64_t trackID = 0, uint64_t parentID = 0)
   {
     auto const *world = vecgeom::GeoManager::Instance().GetWorld();
     vecgeom::NavigationState before;
@@ -159,7 +187,8 @@ protected:
     after.SetBoundaryState(boundary);
 
     GPUStep step;
-    step.fTrackID                         = nextTrackID++;
+    step.fTrackID                         = trackID != 0 ? trackID : nextTrackID++;
+    step.fParentID                        = parentID;
     step.fParticleType                    = path.particle;
     step.fStepLimProcessId                = process;
     step.fStepCounter                     = 7;
@@ -349,6 +378,80 @@ TEST_F(ReturnedTrackBoundary, TrajectoryStorageAbortsTheGPUSecondaryTracking)
         integration.ProcessGPUStep(std::span<const GPUStep>(steps), false, true, true);
       },
       "TrajectoryStorageNotSupported.*AdePTGeant4Integration::ProcessGPUStep");
+}
+
+TEST_F(ReturnedTrackBoundary, ReplaysWithoutHostDataKeepTracksApart)
+{
+  // Sensitive detectors that merge steps by track ID (tracker and muon detectors) must see different IDs for different
+  // GPU tracks without HostTrackData, and the same IDs for all steps of one track, also when their steps interleave.
+  IdRecordingDetector sd;
+  auto *worldLogical = detector->world->GetLogicalVolume();
+  worldLogical->SetSensitiveDetector(&sd);
+  SensitiveDetectorGuard guard{worldLogical};
+
+  vecgeom::NavigationState world;
+  world.Push(vecgeom::GeoManager::Instance().GetWorld());
+  world.SetBoundaryState(false);
+  constexpr uint64_t fromCPU = 5; // a track from the CPU: its GPU ID is its Geant4 ID
+
+  const std::pair<uint64_t, uint64_t> trackAndParent[] = {
+      {kGPUBorn, fromCPU}, {kGPUBorn + 1, kGPUBorn}, {kGPUBorn, fromCPU}, {kGPUBorn + 1, kGPUBorn}};
+  unsigned short stepCounter = 1;
+  for (auto [trackID, parentID] : trackAndParent) {
+    GPUStep step;
+    step.fTrackID                         = trackID;
+    step.fParentID                        = parentID;
+    step.fParticleType                    = ParticleType::Electron;
+    step.fStepLimProcessId                = kAdePTTransportationProcess;
+    step.fStepCounter                     = stepCounter++;
+    step.fStepLength                      = 1 * mm;
+    step.fPreStepPoint.fNavigationState   = world;
+    step.fPreStepPoint.fPosition          = {2 * mm, 0., 0.};
+    step.fPreStepPoint.fMomentumDirection = {1., 0., 0.};
+    step.fPreStepPoint.fEKin              = 10 * MeV;
+    step.fPostStepPoint                   = step.fPreStepPoint;
+    step.fPostStepPoint.fPosition         = {3 * mm, 0., 0.};
+    integration.ProcessGPUStep(std::span<const GPUStep>(&step, 1), false, false, /*useHostData=*/false);
+  }
+
+  ASSERT_EQ(sd.ids.size(), 4u);
+  const int first  = sd.ids[0].first;
+  const int second = sd.ids[1].first;
+  EXPECT_GT(first, 0);
+  EXPECT_GT(second, 0);
+  EXPECT_NE(first, second);
+  EXPECT_NE(first, static_cast<int>(fromCPU));
+  EXPECT_EQ(sd.ids[2].first, first);
+  EXPECT_EQ(sd.ids[3].first, second);
+  // Parent IDs: the Geant4 ID of the track from the CPU, and the ID that the GPU-born parent has in its own steps
+  EXPECT_EQ(sd.ids[0].second, static_cast<int>(fromCPU));
+  EXPECT_EQ(sd.ids[1].second, first);
+  EXPECT_EQ(sd.ids[2].second, static_cast<int>(fromCPU));
+  EXPECT_EQ(sd.ids[3].second, first);
+}
+
+TEST_F(ReturnedTrackBoundary, TrackWithoutHostDataReturnsWithItsIds)
+{
+  // A GPU track without HostTrackData continues on the CPU with its own ID and its parent's, and gets its GPU ID back
+  // when it is offloaded again: the GPU ID seeds its random numbers.
+  auto &mapper     = integration.GetHostTrackDataMapper();
+  uint64_t trackID = kGPUBorn;
+  for (auto path : returnPaths) {
+    SCOPED_TRACE(testing::Message() << "particle=" << static_cast<int>(path.particle) << " direct=" << path.direct);
+    const uint64_t parentID = trackID + 1;
+    auto track = ReturnFromGPU(path, false, {}, /*useHostData=*/false, kAdePTOutOfGPURegionProcess, trackID, parentID);
+    ASSERT_NE(track, nullptr);
+    EXPECT_GT(track->GetTrackID(), 0);
+    EXPECT_GT(track->GetParentID(), 0);
+    EXPECT_NE(track->GetTrackID(), track->GetParentID());
+    // The same IDs as the mapper gives the track, and its parent if it is seen later
+    EXPECT_EQ(track->GetTrackID(), mapper.getG4Ids(trackID, parentID).g4id);
+    EXPECT_EQ(track->GetParentID(), mapper.getG4Ids(parentID, 0u).g4id);
+    uint64_t gpuID{};
+    EXPECT_TRUE(mapper.getGPUId(track->GetTrackID(), gpuID));
+    EXPECT_EQ(gpuID, trackID);
+    trackID += 2;
+  }
 }
 
 } // namespace

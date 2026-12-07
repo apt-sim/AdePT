@@ -366,6 +366,11 @@ void AdePTTrackingManager::InitializeAdePT()
   // Any region configuration: a run without CPU regions reports that no handoff was checked.
   if (fAdePTConfiguration->GetValidateHandoff()) fGeant4Integration.EnableHandoffValidation();
 
+  // Unless every track returns its first and last step, tracks without HostTrackData exist. Their replays need the
+  // Geant4 IDs of parents whose HostTrackData may already be removed.
+  fGeant4Integration.GetHostTrackDataMapper().setTracksWithoutHostData(
+      !(fAdePTConfiguration->GetReturnFirstAndLastStep() || fAdePTConfiguration->GetReturnAllSteps()));
+
   fAdePTInitialized = true;
 
 #ifdef ADEPT_ENABLE_POWER_METER
@@ -677,7 +682,9 @@ void AdePTTrackingManager::ProcessTrack(G4Track *aTrack)
       // primaries by AthenaStackingAction, and secondaries during the SteppingAction of their parents,
       // in the step where the secondary was created. Thus, whether the hostTrackData is needed (to store the
       // G4VUserTrackInfo) is determined by whether the UserTrackInfo is already attached.
-      // Tracks reconstructed without HostTrackData can carry the dummy G4 track id 0.
+      // A track handed back without HostTrackData keeps its Geant4 ID (HostTrackDataMapper::getG4Ids) and gets its
+      // GPU id back below, so user information attached on the CPU can be kept in new HostTrackData. The ID check
+      // guards against tracks that carry no ID.
       useHostData = useHostData || (aTrack->GetTrackID() > 0 && aTrack->GetUserInformation() != nullptr);
 #endif
       bool entryExists = trackMapper.getGPUId(aTrack->GetTrackID(), gpuTrackID);
