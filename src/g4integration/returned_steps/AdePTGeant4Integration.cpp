@@ -906,6 +906,17 @@ void AdePTGeant4Integration::ProcessGPUStep(std::span<const GPUStep> gpuSteps, b
     }
   }
 
+  // Without HostTrackData, the replayed track starts without user information, so any it carries now was attached
+  // during this replay by a sensitive detector or a user action. The replayed G4Track is reused for the next returned
+  // step, which overwrites the pointer, so the information must be deleted here, as Geant4 deletes a track's user
+  // information with the track. A track handed back to Geant4 does not have that problem, as that track is created
+  // before the sensitive detector and the user actions are called.
+  if (!useHostData) {
+    G4Track *replayedTrack = fStepReconstructionObjects->fG4Step->GetTrack();
+    delete replayedTrack->GetUserInformation();
+    replayedTrack->SetUserInformation(nullptr);
+  }
+
   if (isDeferredStep) {
     // For nuclear steps, only secondaries created on the host exist.
     // The fSecondaryVector must be pushed after the user actions, as those
