@@ -629,6 +629,9 @@ void AdePTGeant4Integration::ProcessGPUStep(std::span<const GPUStep> gpuSteps, b
 
   // The caller guarantees the mapper entry exists when useHostData is true.
   HostTrackData &parentTData = useHostData ? fHostTrackDataMapper->get(parentStep.fTrackID) : dummy;
+  // The user information the replayed track starts with (FillG4Track), kept as a copy, as the reference parentTData is
+  // invalidated when the secondaries' HostTrackData is created.
+  G4VUserTrackInformation *const replayedUserInfo = parentTData.userTrackInfo;
 
   // Fill the G4Step, fill the G4Track, and intertwine them
   switch (parentStep.fParticleType) {
@@ -906,14 +909,23 @@ void AdePTGeant4Integration::ProcessGPUStep(std::span<const GPUStep> gpuSteps, b
     }
   }
 
-  // Without HostTrackData, the replayed track starts without user information, so any it carries now was attached
-  // during this replay by a sensitive detector or a user action. The replayed G4Track is reused for the next returned
-  // step, which overwrites the pointer, so the information must be deleted here, as Geant4 deletes a track's user
-  // information with the track. A track handed back to Geant4 does not have that problem, as that track is created
-  // before the sensitive detector and the user actions are called.
-  if (!useHostData) {
-    G4Track *replayedTrack = fStepReconstructionObjects->fG4Step->GetTrack();
-    delete replayedTrack->GetUserInformation();
+  // A sensitive detector or a user action may attach user information to the replayed track during this replay, or
+  // replace it. The replayed G4Track is reused for the next returned step, which overwrites the pointer, so the
+  // information gets the owner it would have in Geant4, where the track owns its user information:
+  // - Without HostTrackData, nothing keeps it for the track's next replay, so it is deleted.
+  // - With HostTrackData, a track handed back to Geant4 takes it. That track was created before the sensitive detector
+  //   and the user actions were called, so it still carries the information this replay started with.
+  // - Otherwise, the HostTrackData keeps it for the track's next replays and deletes it when the track ends.
+  // As in Geant4, the code that replaces user information is responsible for the replaced object.
+  G4Track *replayedTrack = fStepReconstructionObjects->fG4Step->GetTrack();
+  if (auto *const info = replayedTrack->GetUserInformation(); info != replayedUserInfo) {
+    if (!useHostData) {
+      delete info;
+    } else if (returnParentTrackToG4) {
+      returnedParentTrack->SetUserInformation(info);
+    } else {
+      fHostTrackDataMapper->get(parentStep.fTrackID).userTrackInfo = info;
+    }
     replayedTrack->SetUserInformation(nullptr);
   }
 

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 CERN
 // SPDX-License-Identifier: Apache-2.0
 
-// Regression test: user information that a sensitive detector attaches to a replayed track without HostTrackData (as
-// Gaussino's GaussinoTrackInformation::Get does) is deleted after the replayed step. The user information of a track
-// with HostTrackData is not touched.
+// Regression test: user information that a sensitive detector attaches to a replayed track (as Gaussino's
+// GaussinoTrackInformation::Get does) gets the owner it has in Geant4. Without HostTrackData, it is deleted after the
+// replayed step. With HostTrackData, it is kept for the track's next steps and deleted when the track ends, or it goes
+// with the track when the track is handed back to Geant4. User information the HostTrackData already has is kept.
 
 #include <AdePT/g4integration/geometry/AdePTGeometryBridge.hh>
 #include <AdePT/g4integration/returned_steps/AdePTGeant4Integration.hh>
@@ -15,12 +16,14 @@
 
 #include <G4Box.hh>
 #include <G4Electron.hh>
+#include <G4EventManager.hh>
 #include <G4Gamma.hh>
 #include <G4GeometryManager.hh>
 #include <G4LogicalVolume.hh>
 #include <G4NistManager.hh>
 #include <G4PVPlacement.hh>
 #include <G4Positron.hh>
+#include <G4StackManager.hh>
 #include <G4Step.hh>
 #include <G4SystemOfUnits.hh>
 #include <G4Track.hh>
@@ -28,6 +31,7 @@
 #include <G4VSensitiveDetector.hh>
 #include <G4VUserTrackInformation.hh>
 
+#include <memory>
 #include <span>
 
 #include <gtest/gtest.h>
@@ -157,6 +161,52 @@ TEST(AdePTGeant4Integration, UserInformationAttachedDuringReplayIsDeleted)
     EXPECT_EQ(mapper.get(trackID).userTrackInfo, information);
     EXPECT_EQ(CountedInformation::live, 1);
     replay(MakeStep(trackID, true, 2, true, navigation));
+    EXPECT_EQ(CountedInformation::live, 0);
+  }
+
+  {
+    SCOPED_TRACE("HostTrackData without user information: the attached one is kept for the next steps, deleted when "
+                 "the track ends");
+    detector.attached          = 0;
+    constexpr uint64_t trackID = 7;
+    mapper.create(trackID);
+    replay(MakeStep(trackID, true, 1, false, navigation));
+    ASSERT_TRUE(mapper.contains(trackID));
+    auto *const attached = mapper.get(trackID).userTrackInfo;
+    EXPECT_NE(attached, nullptr);
+    EXPECT_EQ(CountedInformation::live, 1);
+    replay(MakeStep(trackID, true, 2, false, navigation));
+    EXPECT_EQ(mapper.get(trackID).userTrackInfo, attached);
+    replay(MakeStep(trackID, true, 3, true, navigation));
+    // The sensitive detector saw the information on the later steps, so it attached only once
+    EXPECT_EQ(detector.attached, 1);
+    EXPECT_EQ(CountedInformation::live, 0);
+  }
+
+  {
+    SCOPED_TRACE("HostTrackData without user information, handed back to Geant4: the returned track takes the "
+                 "attached one");
+    ASSERT_EQ(G4EventManager::GetEventManager(), nullptr);
+    G4EventManager eventManager;
+    detector.attached          = 0;
+    constexpr uint64_t trackID = 8;
+    mapper.create(trackID);
+    auto step                = MakeStep(trackID, true, 1, false, navigation);
+    step.fStepLimProcessId   = kAdePTFinishOnCPUProcess;
+    step.fStepLength         = 0.0;
+    step.fTotalEnergyDeposit = 0.0;
+    step.fPostStepPoint      = step.fPreStepPoint;
+    replay(step);
+    EXPECT_EQ(detector.attached, 1);
+    EXPECT_FALSE(mapper.contains(trackID));
+
+    G4VTrajectory *trajectory = nullptr;
+    std::unique_ptr<G4Track> returned(eventManager.GetStackManager()->PopNextTrack(&trajectory));
+    ASSERT_NE(returned, nullptr);
+    EXPECT_NE(returned->GetUserInformation(), nullptr);
+    EXPECT_EQ(CountedInformation::live, 1);
+    // As in Geant4, the track deletes its user information
+    returned.reset();
     EXPECT_EQ(CountedInformation::live, 0);
   }
 }
