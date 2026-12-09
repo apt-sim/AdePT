@@ -17,6 +17,8 @@
 #include <vector>
 
 class AdePTConfigurationMessenger;
+class G4Track;
+class G4VUserTrackInformation;
 
 /// @brief Create and configure instances of an AdePT transport implementation.
 ///
@@ -78,6 +80,18 @@ public:
   {
     fATLASSteppingActionConfig = std::move(config);
   }
+  /// @brief Factory of the experiment's user track information (G4VUserTrackInformation), see
+  /// SetUserTrackInformationFactory.
+  using UserTrackInformationFactory = G4VUserTrackInformation *(*)(G4Track const &);
+  /// @brief Set the experiment's factory of user track information for tracks without HostTrackData that AdePT hands
+  /// to Geant4, or nullptr for none (the default).
+  /// @details Called once for each such track that has no user information yet, before it is pushed to the Geant4
+  /// stack: a track that leaves the GPU regions or is finished on the CPU, the surviving track of a lepton-nuclear
+  /// interaction, and the secondaries of a nuclear interaction. The track carries its parent's Geant4 ID. It also
+  /// carries its own, except a nuclear secondary, which Geant4 gives its ID only when it is stacked. The track owns
+  /// the returned object, and Geant4 deletes it with the track. Without a factory, these tracks have no user
+  /// information. Tracks with HostTrackData keep their own.
+  void SetUserTrackInformationFactory(UserTrackInformationFactory factory) { fUserTrackInformationFactory = factory; }
   void SetVerbosity(int verbosity) { fVerbosity = verbosity; };
   void SetMillionsOfTrackSlots(double millionSlots) { fMillionsOfTrackSlots = millionSlots; }
   void SetMillionsOfHitSlots(double millionSlots) { fMillionsOfHitSlots = millionSlots; }
@@ -150,6 +164,7 @@ public:
   const std::vector<std::string> &GetWDTRegionNames() const { return fWDTRegionNames; }
   const CMSSteppingActionConfig &GetCMSSteppingActionConfig() const { return fCMSSteppingActionConfig; }
   const ATLASSteppingActionConfig &GetATLASSteppingActionConfig() const { return fATLASSteppingActionConfig; }
+  UserTrackInformationFactory GetUserTrackInformationFactory() const { return fUserTrackInformationFactory; }
 
   // Temporary
   std::string GetVecGeomGDML() const { return fVecGeomGDML; }
@@ -189,6 +204,7 @@ private:
   std::vector<std::string> fWDTRegionNames{};
   CMSSteppingActionConfig fCMSSteppingActionConfig{};
   ATLASSteppingActionConfig fATLASSteppingActionConfig{};
+  UserTrackInformationFactory fUserTrackInformationFactory{nullptr};
 
   std::string fVecGeomGDML{""};
   std::string fCovfieBfieldFile{""};

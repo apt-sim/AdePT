@@ -365,6 +365,7 @@ void AdePTTrackingManager::InitializeAdePT()
 
   // Any region configuration: a run without CPU regions reports that no handoff was checked.
   if (fAdePTConfiguration->GetValidateHandoff()) fGeant4Integration.EnableHandoffValidation();
+  fGeant4Integration.SetUserTrackInformationFactory(fAdePTConfiguration->GetUserTrackInformationFactory());
 
   // Unless every track returns its first and last step, tracks without HostTrackData exist. Their replays need the
   // Geant4 IDs of parents whose HostTrackData may already be removed.

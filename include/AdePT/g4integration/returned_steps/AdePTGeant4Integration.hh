@@ -9,6 +9,7 @@
 #pragma once
 
 #include <AdePT/transport/steps/GPUStep.hh>
+#include <AdePT/g4integration/AdePTConfiguration.hh>
 #include <AdePT/g4integration/tracking_managers/G4HepEmTrackingManagerSpecialized.hh>
 #include <AdePT/g4integration/returned_steps/HostTrackDataMapper.hh>
 
@@ -113,6 +114,13 @@ public:
   /// @brief The handoff validator, or nullptr when the check is off.
   HandoffValidator *GetHandoffValidator() const { return fHandoffValidator.get(); }
 
+  /// @brief Set the experiment's factory of user track information for tracks without HostTrackData that are handed
+  /// to Geant4 (AdePTConfiguration::SetUserTrackInformationFactory), nullptr for none.
+  void SetUserTrackInformationFactory(AdePTConfiguration::UserTrackInformationFactory factory)
+  {
+    fUserTrackInformationFactory = factory;
+  }
+
   /// @brief Abort with a G4Exception if trajectory storage is enabled.
   /// @details
   /// Trajectories are fundamentally incompatible with parallel particle transport: G4TrackingManager holds a single
@@ -130,6 +138,11 @@ private:
 
   /// @brief Check the handoff of a returned track, if it left the GPU regions on a boundary.
   void ValidateHandoff(GPUStep const &parentStep, G4Track const &track);
+
+  /// @brief Give a track without HostTrackData that is handed to Geant4 the user track information made by the
+  /// experiment's factory (SetUserTrackInformationFactory). The track owns it. Does nothing without a factory or if the
+  /// track already has user information.
+  void AttachUserTrackInformation(G4Track &track) const;
 
   /// @brief Reconstruct G4TouchableHistory from a VecGeom Navigation index
   void FillG4NavigationHistory(const vecgeom::NavigationState &aNavState,
@@ -191,4 +204,7 @@ private:
   unsigned long long fNumUrgentReturnedTracks{0}; ///< see GetNumUrgentReturnedTracks
 
   std::unique_ptr<HandoffValidator, AdePTGeant4Integration_detail::HandoffValidatorDeleter> fHandoffValidator;
+
+  /// @brief The experiment's factory of user track information, see SetUserTrackInformationFactory
+  AdePTConfiguration::UserTrackInformationFactory fUserTrackInformationFactory{nullptr};
 };
