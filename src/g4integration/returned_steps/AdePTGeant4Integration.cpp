@@ -420,8 +420,15 @@ void AdePTGeant4Integration::ReturnDeferredTrack(std::span<const GPUStep> gpuSte
   auto *returnedParentTrack = MakeReturnedTrackFromStep(
       parentStep, parentTData, /*setStopButAlive=*/parentStep.fStepLimProcessId == kAdePTFinishOnCPUProcess);
   if (fHandoffValidator) ValidateHandoff(parentStep, *returnedParentTrack);
+  if (!useHostData) AttachUserTrackInformation(*returnedParentTrack);
   PushReturnedTrack(returnedParentTrack);
   fHostTrackDataMapper->retireToCPU(parentStep.fTrackID);
+}
+
+void AdePTGeant4Integration::AttachUserTrackInformation(G4Track &track) const
+{
+  if (fUserTrackInformationFactory == nullptr || track.GetUserInformation() != nullptr) return;
+  track.SetUserInformation(fUserTrackInformationFactory(track));
 }
 
 void AdePTGeant4Integration::PushReturnedTrack(G4Track *track)
@@ -936,10 +943,15 @@ void AdePTGeant4Integration::ProcessGPUStep(std::span<const GPUStep> gpuSteps, b
     // This way, the final secondaries can be propagated exactly
     // as they are in the regular Geant4 stepping.
     if (isNuclearStep && !fStepReconstructionObjects->fSecondaryVector->empty()) {
+      if (!useHostData) {
+        for (auto *secondary : *fStepReconstructionObjects->fSecondaryVector)
+          AttachUserTrackInformation(*secondary);
+      }
       G4EventManager::GetEventManager()->StackTracks(fStepReconstructionObjects->fSecondaryVector);
     }
 
     if (returnParentTrackToG4) {
+      if (!useHostData) AttachUserTrackInformation(*returnedParentTrack);
       PushReturnedTrack(returnedParentTrack);
     }
   }

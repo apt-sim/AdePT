@@ -454,4 +454,53 @@ TEST_F(ReturnedTrackBoundary, TrackWithoutHostDataReturnsWithItsIds)
   }
 }
 
+/// User information made by the factory below, counting its live instances
+class FactoryInformation : public G4VUserTrackInformation {
+public:
+  static inline int live = 0;
+  explicit FactoryInformation(int trackID) : trackID{trackID} { ++live; }
+  ~FactoryInformation() override { --live; }
+  const int trackID; ///< Geant4 ID of the track when the factory was called
+};
+
+G4VUserTrackInformation *MakeFactoryInformation(G4Track const &track)
+{
+  return new FactoryInformation(track.GetTrackID());
+}
+
+TEST_F(ReturnedTrackBoundary, TrackWithoutHostDataGetsTheFactoryInformation)
+{
+  // A track handed to Geant4 without HostTrackData gets the user information of the experiment's factory, and owns it.
+  // A track with HostTrackData keeps its own (none here), and without a factory a track has none.
+  integration.SetUserTrackInformationFactory(&MakeFactoryInformation);
+  uint64_t trackID = kGPUBorn;
+  for (auto path : returnPaths) {
+    SCOPED_TRACE(testing::Message() << "particle=" << static_cast<int>(path.particle) << " direct=" << path.direct);
+    auto track =
+        ReturnFromGPU(path, false, {}, /*useHostData=*/false, kAdePTOutOfGPURegionProcess, trackID, trackID + 1);
+    ASSERT_NE(track, nullptr);
+    auto const *information = dynamic_cast<FactoryInformation const *>(track->GetUserInformation());
+    ASSERT_NE(information, nullptr);
+    EXPECT_EQ(information->trackID, track->GetTrackID()); // the factory sees the track with its Geant4 ID
+    EXPECT_EQ(FactoryInformation::live, 1);
+    track.reset(); // Geant4 deletes the user information with the track
+    EXPECT_EQ(FactoryInformation::live, 0);
+
+    SCOPED_TRACE("with HostTrackData");
+    track = ReturnFromGPU(path, false, {}, /*useHostData=*/true);
+    ASSERT_NE(track, nullptr);
+    EXPECT_EQ(track->GetUserInformation(), nullptr);
+    EXPECT_EQ(FactoryInformation::live, 0);
+    trackID += 2;
+  }
+
+  SCOPED_TRACE("without a factory");
+  integration.SetUserTrackInformationFactory(nullptr);
+  auto track = ReturnFromGPU(returnPaths[0], false, {}, /*useHostData=*/false, kAdePTOutOfGPURegionProcess, trackID,
+                             trackID + 1);
+  ASSERT_NE(track, nullptr);
+  EXPECT_EQ(track->GetUserInformation(), nullptr);
+  EXPECT_EQ(FactoryInformation::live, 0);
+}
+
 } // namespace
