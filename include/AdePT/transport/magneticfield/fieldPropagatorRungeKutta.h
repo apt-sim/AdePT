@@ -34,7 +34,7 @@ public:
   /// @param charge Particle charge
   /// @param physicsStep Step to propagate with
   /// @param safeLength B-field safety depending only on track curvature, from ComputeSafeLength. Arcs outside the
-  /// geometry safety are kChordArcFactor times longer.
+  /// geometry safety are kChordArcFactor times longer, except the first arc of a step that starts on a boundary.
   /// @param position Particle position
   /// @param direction Particle direction
   /// @param[in] current_state Current geometry state
@@ -58,7 +58,7 @@ public:
 
   // Arc length over which the curved trajectory stays within fieldConstants::deltaChord of the
   // straight line along the current direction. The arcs of ComputeStepAndNextVolume are
-  // kChordArcFactor times longer.
+  // kChordArcFactor times longer, except the first arc of a step that starts on a boundary.
   static inline __host__ __device__ Real_t ComputeSafeLength(vecgeom::Vector3D<double> &momentumVec,
                                                              vecgeom::Vector3D<Real_t> &BfieldVec, int charge);
 
@@ -175,14 +175,19 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   vecgeom::Vector3D<double> momentumVec = momentumMag * direction;
 
   // The allowed safe move is normally determined by the bending accuracy: an arc whose chord aims at
-  // 0.8 deltaChord. It can be enlarged by the geometric safety at the current position.
+  // 0.8 deltaChord. It can be enlarged by the geometric safety at the current position. A step that starts on a
+  // boundary takes its first arc at safeLength, whose chord lies deltaChord / 4 from the track: a longer first chord
+  // leaves the start at a larger angle to the track, so it more often clips the surface just left or meets a surface
+  // touching it (thin layers, coincident surfaces), which the handling of tiny boundary steps and the overlap guard
+  // below then have to resolve.
   const double chordArcLength = kChordArcFactor * safeLength;
-  double maxNextSafeMove      = vecCore::Max(chordArcLength, safetyCache.SafetyAt(position));
-  int chordIters              = 0;   ///< number of iterations for this integration
-  Real_t last_good_step       = 0.0; ///< to be reused for next cord iteration
-  bool found_end              = false;
-  bool continueIteration      = false;
-  bool fullChord              = false;
+  double maxNextSafeMove =
+      vecCore::Max(current_state.IsOnBoundary() ? double(safeLength) : chordArcLength, safetyCache.SafetyAt(position));
+  int chordIters         = 0;   ///< number of iterations for this integration
+  Real_t last_good_step  = 0.0; ///< to be reused for next cord iteration
+  bool found_end         = false;
+  bool continueIteration = false;
+  bool fullChord         = false;
   // bool lastWasZero             = false; // Debug only ?  JA 2022.09.05
   const double inv_momentumMag = 1.0 / momentumMag;
   bool safetyRefreshed         = false; ///< safety was already refreshed at the current chord start

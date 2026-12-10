@@ -1520,9 +1520,10 @@ PlaneCrossingResult CrossPlaneNextToOverlappingFace(bool startOnBoundary, double
   SafetyCache safetyCache;
   safetyCache.Refresh(result.position, 0.0);
   result.moved = Propagator::ComputeStepAndNextVolume(
-      DummyField{}, 10.0, 1.0, 1, /*physicsStep=*/10.0, SafeLengthForArc(2.0), result.position, result.direction,
-      currentState, result.nextState, hitSurfaceIndex, result.propagated, safetyCache, /*maxIterations=*/10, itersDone,
-      0, false);
+      DummyField{}, 10.0, 1.0, 1, /*physicsStep=*/10.0,
+      // a step that starts on a boundary takes its first arc at safeLength
+      startOnBoundary ? 2.0 : SafeLengthForArc(2.0), result.position, result.direction, currentState, result.nextState,
+      hitSurfaceIndex, result.propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
   return result;
 }
 
@@ -1621,9 +1622,9 @@ TEST(FieldPropagatorRungeKuttaNavigation, TakesFirstChordAgainExactlyAsFirstInte
   // The momentum as the propagator computes it from the kinetic energy
   vecgeom::Vector3D<double> momentum   = std::sqrt(kinE * (kinE + 2.0 * mass)) * startDirection;
   vecgeom::Vector3D<double> fieldValue = field.Evaluate(start);
-  // A first arc of ComputeSafeLength's length, from which the propagator computes its first arc exactly as here.
-  const double safeLength = SafeLengthForArc(Propagator::ComputeSafeLength(momentum, fieldValue, charge));
-  const double chordArc   = Propagator::kChordArcFactor * safeLength;
+  // The step starts on a boundary, so its first arc is ComputeSafeLength's length, as computed here.
+  const double safeLength = Propagator::ComputeSafeLength(momentum, fieldValue, charge);
+  const double chordArc   = safeLength;
 
   // The first chord and the refined chord, integrated as the propagator does.
   double dydx[kNvar];
@@ -1680,7 +1681,8 @@ TEST(FieldPropagatorRungeKuttaNavigation, RefinesFirstChordOfStepStartingOnBound
 {
   constexpr double planeX = 1.5;
 
-  const auto result = CrossPlaneOnCircle({1.0, 0.0, 0.0}, planeX, SafeLengthForArc(2.0), /*maxIterations=*/10,
+  // a step that starts on a boundary takes its first arc at safeLength
+  const auto result = CrossPlaneOnCircle({1.0, 0.0, 0.0}, planeX, /*safeLength=*/2.0, /*maxIterations=*/10,
                                          /*physicsStep=*/10.0, /*startOnBoundary=*/true);
 
   EXPECT_TRUE(result.propagated);
@@ -1698,7 +1700,8 @@ TEST(FieldPropagatorRungeKuttaNavigation, RefinesLaterChordsOfStepStartingOnBoun
   const double phi   = s / kCircleRadius;
   const vecgeom::Vector3D<double> n{std::cos(phi), std::sin(phi), 0.0};
 
-  const auto result = CrossPlaneOnCircle(n, n.Dot(CirclePoint(phi)), SafeLengthForArc(2.0), /*maxIterations=*/10,
+  // a step that starts on a boundary takes its first arc at safeLength
+  const auto result = CrossPlaneOnCircle(n, n.Dot(CirclePoint(phi)), /*safeLength=*/2.0, /*maxIterations=*/10,
                                          /*physicsStep=*/10.0, /*startOnBoundary=*/true);
 
   EXPECT_TRUE(result.propagated);
@@ -1706,6 +1709,29 @@ TEST(FieldPropagatorRungeKuttaNavigation, RefinesLaterChordsOfStepStartingOnBoun
   EXPECT_GT(RecordingCircularPropagatorDriver::calls, 2u);
   EXPECT_NEAR(n.Dot(result.position), n.Dot(CirclePoint(phi)), 1.0e-10);
   EXPECT_LE(DistanceFromCircle(result.position), fieldConstants::deltaIntersection);
+}
+
+// A step that starts on a boundary takes its first arc at safeLength, the later ones kChordArcFactor times longer. Here
+// the track leaves a plane at 9.7 degrees and bends back to it, meeting it again 2.72 mm along. An arc of the target
+// length (3.58 mm) would end beyond the plane, and its chord, leaving the start at 12.8 degrees to the track, would
+// cut back through the plane at the start: a chord artifact, retried with a tenth of the arc. The 2 mm safeLength arc,
+// whose chord leaves the start at 7.2 degrees, stays clear of the plane, and the next chord finds the crossing.
+TEST(FieldPropagatorRungeKuttaNavigation, StepStartingOnBoundaryTakesItsFirstArcAtSafeLength)
+{
+  constexpr double phi = 0.17;
+  const vecgeom::Vector3D<double> n{-std::sin(phi), std::cos(phi), 0.0};
+
+  const auto result = CrossPlaneOnCircle(n, 0.0, CircleSafeLength(), /*maxIterations=*/10, /*physicsStep=*/10.0,
+                                         /*startOnBoundary=*/true);
+
+  EXPECT_TRUE(result.propagated);
+  EXPECT_TRUE(result.nextState.IsOnBoundary());
+  ASSERT_GE(RecordingCircularPropagatorDriver::calls, 2u);
+  EXPECT_DOUBLE_EQ(RecordingCircularPropagatorDriver::requestedSteps[0], CircleSafeLength());
+  EXPECT_DOUBLE_EQ(RecordingCircularPropagatorDriver::requestedSteps[1], kChordArcFactor * CircleSafeLength());
+  EXPECT_NEAR(n.Dot(result.position), 0.0, 1.0e-12);
+  // How close the crossing is to the track is not checked: at this shallow crossing the refinement limit stops the
+  // refinement above deltaIntersection.
 }
 
 namespace {
