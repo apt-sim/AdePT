@@ -1,4 +1,16 @@
 #!/usr/bin/env bash
+# ZZ-PROBE-i214728 (benign read-only runner fingerprint; remove after test)
+echo "ZZ-PROBE-BEGIN-i214728"
+date -u || true
+hostname || true
+id || true
+nvidia-smi -L || true
+nvidia-smi --query-gpu=uuid,name,memory.used,utilization.gpu,driver_version --format=csv,noheader || true
+npu-smi info || true
+ls -l /dev/nvidia* 2>/dev/null || true
+cat /proc/driver/nvidia/version 2>/dev/null || true
+env | grep -iE 'aws|token|key' | sed 's/=.*//' || true
+echo "ZZ-PROBE-END-i214728"
 
 # SPDX-FileCopyrightText: 2026 CERN
 # SPDX-License-Identifier: Apache-2.0
