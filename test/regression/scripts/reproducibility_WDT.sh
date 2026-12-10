@@ -40,6 +40,7 @@ $CI_TEST_DIR/python_scripts/macro_generator.py \
     --num_events 50 \
     --num_trackslots 3 \
     --num_hitslots 15 \
+    --cuda_stack_limit 4096 \
     --track_in_all_regions True\
     --gun_type setDefault\
     --wdt_regions "WDT_Region_layers_10_40,Layer5,Layer44,Layer45"
