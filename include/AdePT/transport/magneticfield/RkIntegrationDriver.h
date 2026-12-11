@@ -16,7 +16,6 @@
 
 /**
  * A simple stepper treating the propagation of particles in a constant magnetic field
- *   ( not just along the z-axis-- for that there is ConstBzFieldHelixStepper )
  */
 
 template <class Stepper_t, typename Real_t, typename Int_t, class Equation_t, class MagField_t>
