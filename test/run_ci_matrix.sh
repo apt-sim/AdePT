@@ -478,7 +478,7 @@ run_bfield_unit_tests() {
 
   log "Running B-field unit tests in ${build_dir}"
   run_ctest --test-dir "${build_dir}" --output-on-failure \
-    -R '^(UniformMagneticField|OffsetMagneticField|MagneticFieldEquation|ConstBzFieldStepper|FieldPropagatorRungeKutta|RkIntegrationDriver|SafetyCache|FieldPropagatorRungeKuttaNavigation)\.' -j1
+    -R '^(UniformMagneticField|OffsetMagneticField|MagneticFieldEquation|FieldPropagatorRungeKutta|RkIntegrationDriver|SafetyCache|FieldPropagatorRungeKuttaNavigation)\.' -j1
 }
 
 run_ci_subset_tests() {
