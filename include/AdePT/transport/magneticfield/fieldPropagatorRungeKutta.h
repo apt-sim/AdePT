@@ -328,7 +328,10 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
 
     // lastWasZero &= chordIters < ReduceIters;
 
-    fullChord = (move >= chordLen);
+    // The navigator flags every surface it hits. Without a flag the chord is complete, even if the returned distance is
+    // slightly shorter: on a surface VecGeom subtracts its boundary push from the limit and adds it back, which can
+    // round one ULP below the limit.
+    fullChord = (move >= chordLen) || !next_state.IsOnBoundary();
     if (fullChord) {
       // No boundary hit along the chord -> update
       // Note: the arc may have actually hit a corner, but this is accepted within the sagita error

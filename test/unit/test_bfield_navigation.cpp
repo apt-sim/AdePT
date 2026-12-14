@@ -226,6 +226,39 @@ struct BoundaryNavigator {
   }
 };
 
+// Fake navigator that finds no boundary but returns one ULP less than the step limit, as VecGeom does for some chords
+// that start on a surface: it subtracts its boundary push from the limit and adds it back to the result.
+struct PushRoundingNavigator {
+  static constexpr double kBoundaryPush = 0.0;
+  inline static int stepCalls           = 0;
+
+  static void Reset() { stepCalls = 0; }
+
+  static double ComputeSafety(const vecgeom::Vector3D<double> &, const vecgeom::NavigationState &, double)
+  {
+    return 0.0;
+  }
+
+  static double ComputeStepAndNextVolume(const vecgeom::Vector3D<double> &, const vecgeom::Vector3D<double> &,
+                                         double step, const vecgeom::NavigationState &currentState,
+                                         vecgeom::NavigationState &nextState)
+  {
+    ++stepCalls;
+    currentState.CopyTo(&nextState);
+    nextState.SetBoundaryState(false);
+    return std::nextafter(step, 0.0);
+  }
+
+  static double ComputeStepAndNextVolume(const vecgeom::Vector3D<double> &position,
+                                         const vecgeom::Vector3D<double> &direction, double step,
+                                         const vecgeom::NavigationState &currentState,
+                                         vecgeom::NavigationState &nextState, long &hitSurfaceIndex)
+  {
+    hitSurfaceIndex = -1;
+    return ComputeStepAndNextVolume(position, direction, step, currentState, nextState);
+  }
+};
+
 // Navigator stub with a configurable finite safety and an optional boundary at
 // a fixed distance on a chosen navigation call. Counts safety refreshes and
 // navigation calls so tests can assert how many chords were integrated, and
@@ -583,6 +616,37 @@ TEST(FieldPropagatorRungeKuttaNavigation, StopsAtNavigatorBoundaryAlongChord)
   EXPECT_EQ(BoundaryNavigator::stepCalls, 1);
   ExpectVectorNear(position, vecgeom::Vector3D<double>{3.0, 2.0, 3.0}, 0.0);
   ExpectVectorNear(direction, vecgeom::Vector3D<double>{1.0, 0.0, 0.0}, 0.0);
+}
+
+// A navigation result one ULP short of the chord without a boundary completes the chord. Far from the origin the chord
+// of a short step is shorter than its arc by position rounding (here 7e-14 mm of 5e-8 mm). Booking the chord as a
+// crossing used to leave that rounding as the rest of the step, which can no longer be integrated.
+TEST(FieldPropagatorRungeKuttaNavigation, NavigationOneUlpShortWithoutBoundaryTakesFullArc)
+{
+  using Propagator = fieldPropagatorRungeKutta<DummyField, StraightLinePropagatorDriver, double, PushRoundingNavigator>;
+
+  PushRoundingNavigator::Reset();
+  const double physicsStep = 5.0e-8;
+  const vecgeom::Vector3D<double> start{0.0, 0.0, 2485.5};
+  vecgeom::Vector3D<double> position = start;
+  vecgeom::Vector3D<double> direction{0.0, 0.0, 1.0};
+  vecgeom::NavigationState currentState = MakeState(kParentNavIndex, true);
+  vecgeom::NavigationState nextState;
+  long hitSurfaceIndex = -1;
+  bool propagated      = false;
+  int itersDone        = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(position, 0.0);
+
+  const double moved = Propagator::ComputeStepAndNextVolume(
+      DummyField{}, 10.0, 1.0, 1, physicsStep, physicsStep, position, direction, currentState, nextState,
+      hitSurfaceIndex, propagated, safetyCache, 10, itersDone, 0, false);
+
+  EXPECT_EQ(moved, physicsStep);
+  EXPECT_TRUE(propagated);
+  EXPECT_FALSE(nextState.IsOnBoundary());
+  EXPECT_EQ(PushRoundingNavigator::stepCalls, 1);
+  ExpectVectorNear(position, start + physicsStep * vecgeom::Vector3D<double>{0.0, 0.0, 1.0}, 0.0);
 }
 
 // Boundary-ambiguity tests for the Geant4-inspired direction-resolved
