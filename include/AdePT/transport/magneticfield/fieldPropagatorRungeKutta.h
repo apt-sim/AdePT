@@ -66,6 +66,13 @@ public:
   /// G4ChordFinder.
   static constexpr double kChordRetryFraction = 0.98;
 
+  /// Largest fraction of the arc that a second or later retry from the same start requests. A retry scales the arc by
+  /// sqrt(deltaChord / distance): it assumes that the chord distance grows with the square of the arc length (twice the
+  /// arc, four times the distance), which holds for arcs well below half a turn. Beyond half a turn, on a helix
+  /// narrower than deltaChord, the distance can grow much more slowly, and that rule then shortens the arc by only a
+  /// few per cent per retry.
+  static constexpr double kRepeatedRetryFraction = 0.5;
+
   /// sqrt(3.2): length of the arcs integrated outside the geometry safety, in units of safeLength. Along an arc of
   /// safeLength the track moves deltaChord away from its starting direction, but the chord of that arc stays within
   /// deltaChord / 4 of the track (on a circle, s^2 / 2R against s^2 / 8R). Both distances grow with the square of the
@@ -194,6 +201,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   int crossingRefinements      = 0;     ///< boundary crossings refined in this call
   double firstChordArc         = 0.;    ///< arc of the first chord of a step starting on a boundary, while refined
   Real_t firstChordHint        = 0.;    ///< step hint that reproduces the integration of that chord
+  int chordRetries             = 0;     ///< chord-distance retries in a row from the same start
 
   // Prepare next_state in case we skip navigation inside the safety sphere.
   current_state.CopyTo(&next_state);
@@ -294,10 +302,12 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       // The move is safe
       move = chordLen;
     } else if (chordDistance >= fieldConstants::deltaChord) {
-      // Retry a shorter arc from the same start, as Geant4 does. The distance grows with the square of the arc
-      // length, so this aims just below deltaChord.
-      const double reducedArc =
-          kChordRetryFraction * double(arcAdvanced) * sqrt(fieldConstants::deltaChord / chordDistance);
+      // Retry a shorter arc from the same start, as Geant4 does. For an arc well below half a turn the chord distance
+      // grows with the square of the arc length, so this aims just below deltaChord.
+      double reducedArc = kChordRetryFraction * double(arcAdvanced) * sqrt(fieldConstants::deltaChord / chordDistance);
+      // After a retry that was too far as well, take at most half the arc (see kRepeatedRetryFraction).
+      if (chordRetries > 0) reducedArc = vecCore::Min(reducedArc, kRepeatedRetryFraction * double(arcAdvanced));
+      ++chordRetries;
       // As for any arc, the geometry safety may allow a longer one, which then needs no chord check. The comparison
       // uses the requested length: in mixed precision the integrated length can round up above the safety, and a
       // retry at the safety would then repeat the same arc.
@@ -325,6 +335,8 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       move = Navigator_t::ComputeStepAndNextVolume(position, chordDir, chordLen, current_state, next_state);
 #endif
     }
+
+    chordRetries = 0; // the chord was accepted
 
     // lastWasZero &= chordIters < ReduceIters;
 
