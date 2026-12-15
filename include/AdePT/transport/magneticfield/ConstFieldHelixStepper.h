@@ -19,8 +19,7 @@
 // namespace adept {
 // inline namespace ADEPT_IMPL_NAMESPACE {
 /**
- * A simple stepper treating the propagation of particles in a constant magnetic field
- *   ( not just along the z-axis-- for that there is ConstBzFieldHelixStepper )
+ * A simple stepper treating the propagation of particles in a constant magnetic field of any direction
  */
 class ConstFieldHelixStepper {
 
