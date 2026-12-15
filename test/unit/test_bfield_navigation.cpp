@@ -1668,6 +1668,108 @@ struct RecordingRkDriver {
 
 } // namespace
 
+namespace {
+
+// Field along z: weak up to z = 0.5 mm, rising linearly to strong at z = 1.5 mm, strong beyond.
+struct RampMagneticField {
+  double weak;
+  double strong;
+
+  template <typename Real_t>
+  Real_t Bz(Real_t z) const
+  {
+    const double fraction = std::clamp(double(z) - 0.5, 0.0, 1.0);
+    return Real_t(weak + fraction * (strong - weak));
+  }
+  template <typename Real_t>
+  void Evaluate(const vecgeom::Vector3D<Real_t> &position, vecgeom::Vector3D<Real_t> &fieldValue) const
+  {
+    fieldValue.Set(0, 0, Bz(position[2]));
+  }
+  template <typename Real_t>
+  vecgeom::Vector3D<Real_t> Evaluate(Real_t, Real_t, Real_t z) const
+  {
+    return {0, 0, Bz(z)};
+  }
+  template <typename Real_t>
+  vecgeom::Vector3D<Real_t> Evaluate(const vecgeom::Vector3D<Real_t> &position) const
+  {
+    return {0, 0, Bz(position[2])};
+  }
+};
+
+using RampEquation = MagneticFieldEquation<RampMagneticField>;
+using RampRkDriver = RkIntegrationDriver<DormandPrinceRK45<RampEquation, RampMagneticField, kNvar, double>, double, int,
+                                         RampEquation, RampMagneticField>;
+
+// The RK driver of the kernels in the ramp field, recording the requested arcs.
+struct RecordingRampRkDriver {
+  inline static std::array<double, 16> requestedSteps{};
+  inline static unsigned int calls = 0;
+
+  static double Advance(vecgeom::Vector3D<double> &position, vecgeom::Vector3D<double> &momentum, int charge,
+                        double step, const RampMagneticField &field, double dydx[kNvar], double &lastGoodStep,
+                        unsigned int maxTrials, int chordIters)
+  {
+    if (calls < requestedSteps.size()) requestedSteps[calls] = step;
+    ++calls;
+    return RampRkDriver::Advance(position, momentum, charge, step, field, dydx, lastGoodStep, maxTrials, chordIters);
+  }
+};
+
+} // namespace
+
+// An electron spirals along z on a helix of radius 0.65 deltaChord in a 3.8 T field, at 0.1 rad to the field. Its step
+// starts where the field is six times weaker and, as in the kernels, takes the safe length of the field there. Beyond
+// 1.5 mm the field is 3.8 T, and the first arc turns by more than a full turn. Its chord is farther than
+// deltaChord from it and is retried. Beyond half a turn, the chord distance on this helix grows much more slowly than
+// with the square of the arc: the retry is too far again, and so would be every further retry at kChordRetryFraction,
+// until the iteration limit ends the call without moving the track. The second retry takes half the arc, and the
+// track moves on.
+TEST(FieldPropagatorRungeKuttaNavigation, HalvesTheArcWhenARetryIsTooFarAgain)
+{
+  using Propagator    = fieldPropagatorRungeKutta<RampMagneticField, RecordingRampRkDriver, double, PlaneNavigator>;
+  const double strong = float(3.8 * copcore::units::tesla); // as a float field stores it
+  const RampMagneticField field{strong / 6.0, strong};
+  constexpr int charge  = -1;
+  const double mass     = copcore::units::kElectronMassC2;
+  const double alpha    = 0.1;
+  const double radius   = 0.65 * fieldConstants::deltaChord;
+  const double momentum = std::abs(fieldConstants::kB2C) * strong * radius / std::sin(alpha);
+  const double kinE     = std::sqrt(momentum * momentum + mass * mass) - mass;
+  // The momentum as the propagator computes it from the kinetic energy
+  const double momentumMag                       = std::sqrt(kinE * (kinE + 2.0 * mass));
+  const vecgeom::Vector3D<double> startDirection = {std::sin(alpha), 0.0, std::cos(alpha)};
+  vecgeom::Vector3D<double> momentumVec          = momentumMag * startDirection;
+  vecgeom::Vector3D<double> position             = {0.0, 0.0, 0.0};
+  vecgeom::Vector3D<double> startField           = field.Evaluate(position);
+  const double safeLength                        = Propagator::ComputeSafeLength(momentumVec, startField, charge);
+  const double strongTurnRate                    = std::abs(fieldConstants::kB2C) * strong / momentumMag;
+  ASSERT_GT(kChordArcFactor * safeLength * strongTurnRate, 2.0 * std::acos(-1.0));
+  PlaneNavigator::Reset({0.0, 0.0, 1.0}, 1.0e6); // never reached
+
+  RecordingRampRkDriver::calls        = 0;
+  vecgeom::Vector3D<double> direction = startDirection;
+  const auto currentState             = MakeState(kParentNavIndex, false);
+  vecgeom::NavigationState nextState;
+  long hitSurfaceIndex = -1;
+  bool propagated      = false;
+  int itersDone        = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(position, 0.0);
+  const double moved = Propagator::ComputeStepAndNextVolume(
+      field, kinE, mass, charge, /*physicsStep=*/100.0, safeLength, position, direction, currentState, nextState,
+      hitSurfaceIndex, propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
+
+  ASSERT_GE(RecordingRampRkDriver::calls, 3u);
+  EXPECT_DOUBLE_EQ(RecordingRampRkDriver::requestedSteps[0], kChordArcFactor * safeLength);
+  EXPECT_GT(RecordingRampRkDriver::requestedSteps[1], 0.9 * RecordingRampRkDriver::requestedSteps[0]);
+  EXPECT_NEAR(RecordingRampRkDriver::requestedSteps[2],
+              Propagator::kRepeatedRetryFraction * RecordingRampRkDriver::requestedSteps[1], 1.0e-12);
+  EXPECT_GT(moved, 0.0);
+  EXPECT_FALSE(nextState.IsOnBoundary());
+}
+
 // With the RK driver of the kernels, an electron of 0.1 MeV/c in 3.8 T (radius 0.09 mm) starts on a boundary. Its
 // first chord, integrated in several pieces, meets a plane at three quarters of its length, and the refined chord meets
 // the face of an overlapping volume 50 nm ahead, which the first chord turns away from. The first chord is then taken
