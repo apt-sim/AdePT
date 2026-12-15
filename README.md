@@ -30,10 +30,10 @@ The following packages are a required to build and run:
 
 - CMake >= 3.25.2
 - C/C++ Compiler with C++20 support
-- CUDA Toolkit (> 12 recommended, tested 10.1, min version TBD)
+- CUDA (12+ recommended) for NVIDIA GPUs, or ROCm (7.0+) for AMD GPUs
 - [Geant4](https://gitlab.cern.ch/geant4/geant4) > 11.0
-- VecGeom [library](https://gitlab.cern.ch/VecGeom/VecGeom) >= 2.3.0
-- G4HepEm [library](https://github.com/mnovak42/g4hepem) >= tag [20261106](https://github.com/mnovak42/g4hepem/tree/20261106)
+- VecGeom [library](https://gitlab.cern.ch/VecGeom/VecGeom) >= 2.3.0, built with CUDA or HIP support
+- G4HepEm [library](https://github.com/Geant4/g4hepem) >= tag [20261211](https://github.com/Geant4/g4hepem/releases/tag/20261211), built with CUDA or HIP support
 - optional: HepMC3 [library](https://gitlab.cern.ch/hepmc/HepMC3)
 
 ### Setting up the environment and installing the dependencies
@@ -46,12 +46,17 @@ to be available on the local system):
 $ source /cvmfs/sft.cern.ch/lcg/views/devAdePT/latest/x86_64-el9-gcc13-opt/setup.sh
 ```
 
+The devAdePT view provides CUDA builds of the dependencies, for NVIDIA GPUs. For AMD GPUs (HIP), build the
+dependencies manually.
+
 Note that the above assumes your spack configuration defaults to use a suitable C++ compiler and has
 `cuda_arch` set appropriately for the hardware you will be running on.
 
 #### 2. Manually (recommended for developers)
 
-You can also build the packages manually as follows.
+You can also build the packages manually as follows. The commands below are the CUDA setup, for NVIDIA GPUs; the HIP
+setup for AMD GPUs is described in the
+[dependency documentation](https://adept-project.readthedocs.io/en/latest/installation/install-dependencies.html).
 
 Add your CUDA installation to the PATH and LD_LIBRARY_PATH environment variables, as in:
 ```console
@@ -62,7 +67,7 @@ $ export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:/usr/local/cuda/lib64
 Find the CUDA architecture for the target GPU. The GPU can be found via `nvidia-smi`. Then, the list of compute capabilities is available on the [nvidia-website](https://developer.nvidia.com/cuda-gpus).
 Then, the required `cuda_architecture` is the compute capability without the `.` for the version, i.e., compute capability 8.9 corresponds to `<cuda_architecture> = 89`.
 
-To configure and build VecGeom, use the configuration options below, using as <cuda_architecture> the value from the step above:
+To configure and build VecGeom for CUDA, use the configuration options below, using as <cuda_architecture> the value from the step above:
 ```console
 $ git checkout v2.3.0
 $ cmake -S. -B./vecgeom-build \
@@ -88,10 +93,10 @@ cmake -S. -B./geant4-build \
 cmake --build ./geant4-build --target install -- -j 6
 ```
 
-Use G4HepEm tag `20261106` or newer, which provides the Woodcock tracking support
-for production-cut subregions required by AdePT. CMake does not check the date-tag
-requirement; see the [dependency documentation](docs/installation/install-dependencies.md#g4hepem).
-To configure and build G4HepEm, use the configuration options below:
+Use G4HepEm tag `20261211` or newer, which provides the Woodcock tracking support
+for production-cut subregions required by AdePT and is the first tag with HIP support.
+CMake does not check the date-tag requirement; see the [dependency documentation](docs/installation/install-dependencies.md#g4hepem).
+To configure and build G4HepEm for CUDA, use the configuration options below:
 ```console
 $ cmake -S. -B./g4hepem-build \
   -DCMAKE_INSTALL_PREFIX="<path_to_g4hepem_installation>" \
@@ -112,7 +117,7 @@ cmake --build ./hepmc3-build --target install -- -j 6 ### build using 6 threads 
 
 ### Building AdePT
 
-To configure AdePT, simply run:
+To configure AdePT for CUDA, simply run:
 
 ```console
 $ cmake -S. -B./adept-build \
@@ -121,6 +126,7 @@ $ cmake -S. -B./adept-build \
    <otherargs>
 ```
 where `<otherargs>` are additional options from the Build Options below to configure the build.
+For AMD GPUs (HIP), see [Build From Source](https://adept-project.readthedocs.io/en/latest/installation/build-from-source.html).
 If one did not rely on an environment setup via CVMFS or Spack, one also must provide in `<otherargs>` the paths to the dependence libraries VecGeom, G4HepEm, and optionally HepMC3
 ```console
    -DCMAKE_PREFIX_PATH="<path_to_geant4_installation>;<path_to_vecgeom_installation>;<path_to_g4hepem_installation>;<path_to_hepmc3_installation>"
@@ -131,6 +137,7 @@ The table below shows the available CMake options for AdePT that may be used to 
 
 |Option|Default|Description|
 |------|:-----:|-----------|
+|ADEPT_COMPUTE_BACKEND|CUDA| GPU backend: `CUDA` or `HIP` |
 |ADEPT_USE_EXT_BFIELD|OFF|Use external B field from file via the covfie library. If ON, the constant field values are ignored and only B fields from file are accepted! |
 |ADEPT_USE_SPLIT_KERNELS|OFF| Run split version of the transport kernels |
 |ADEPT_USE_SURF|OFF| Enable surface model navigation on GPU (still in development, unstable for geometries with overlaps) |
