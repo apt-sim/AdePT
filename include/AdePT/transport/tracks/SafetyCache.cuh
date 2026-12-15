@@ -5,7 +5,7 @@
 
 #include <VecGeom/base/Vector3D.h>
 
-#include <VecCore/VecMath.h>
+#include <VecGeom/base/Math.h>
 
 /// Cached isotropic safety value together with the position where it was
 /// computed. SafetyAt() returns the conservative remaining safety at another
@@ -27,7 +27,7 @@ struct SafetyCache {
     if (remaining <= 0.) return 0.;
     double distSq = (position - origin).Mag2();
     if (remaining * remaining < distSq) return 0.;
-    return value - vecCore::math::Sqrt(distSq);
+    return value - vecgeom::Sqrt(distSq);
   }
 
   /// @brief Store a safety value computed at a new point.
@@ -37,7 +37,7 @@ struct SafetyCache {
   __host__ __device__ VECGEOM_FORCE_INLINE double Refresh(vecgeom::Vector3D<double> const &position, double safety)
   {
     origin = position;
-    value  = vecCore::math::Max(safety, 0.);
+    value  = vecgeom::Max(safety, 0.);
     return value;
   }
 };

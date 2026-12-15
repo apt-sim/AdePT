@@ -17,7 +17,7 @@ cmake -S . -B ./adept-build \
 If not using CVMFS, pass dependency prefixes:
 
 ```console
--DCMAKE_PREFIX_PATH="<path_to_geant4_installation>;<path_to_veccore_installation>;<path_to_vecgeom_installation>;<path_to_g4hepem_installation>;<path_to_hepmc3_installation>"
+-DCMAKE_PREFIX_PATH="<path_to_geant4_installation>;<path_to_vecgeom_installation>;<path_to_g4hepem_installation>;<path_to_hepmc3_installation>"
 ```
 
 ## Build
@@ -50,7 +50,7 @@ options as compile definitions; a definition that disagrees with the installatio
 ## Building for AMD GPUs (HIP)
 
 Configure with `-DADEPT_COMPUTE_BACKEND=HIP`, the ROCm compiler (`-DCMAKE_CXX_COMPILER=amdclang++
--DCMAKE_HIP_COMPILER=amdclang++ -DCMAKE_HIP_ARCHITECTURES=<gfx target>`), VecGeom built with `VECGEOM_ENABLE_HIP=ON`
+-DCMAKE_HIP_COMPILER=amdclang++ -DCMAKE_HIP_ARCHITECTURES=<gfx target>`), VecGeom built with `VECGEOM_DEVICE_BACKEND=HIP`
 and G4HepEm built with `G4HepEm_HIP_BUILD=ON`. The library type follows Geant4, as for CUDA; with shared libraries
 the device code is linked into `libadept_*_final.so`, which host-only clients link or load.
 

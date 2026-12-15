@@ -11,8 +11,7 @@ AdePT requires the following software stack:
 - C/C++ compiler with C++20 support
 - CUDA toolkit (CUDA 12+ recommended)
 - Geant4 > 11.0
-- VecCore
-- VecGeom >= 2.2.1 (with CUDA support)
+- VecGeom >= 2.3.0 (with CUDA support)
 - G4HepEm >= tag [20261106](https://github.com/mnovak42/g4hepem/tree/20261106) (with CUDA support)
 - Optional: HepMC3
 
@@ -33,24 +32,14 @@ Then, one can proceed to build AdePT itself.
 
 Use this when you need full control over versions and build options.
 
-### VecCore
-
-```console
-cmake -S . -B ./veccore-build \
-  -DCMAKE_INSTALL_PREFIX=<path_to_veccore_installation>
-cmake --build ./veccore-build --target install -- -j6
-```
-
 ### VecGeom
 
 ```console
-git checkout v2.2.1
+git checkout v2.3.0
 cmake -S . -B ./vecgeom-build \
   -DCMAKE_INSTALL_PREFIX=<path_to_vecgeom_installation> \
-  -DCMAKE_PREFIX_PATH=<path_to_veccore_installation> \
-  -DVECGEOM_ENABLE_CUDA=ON \
+  -DVECGEOM_DEVICE_BACKEND=CUDA \
   -DVECGEOM_GDML=ON \
-  -DBACKEND=Scalar \
   -DCMAKE_CUDA_ARCHITECTURES=<cuda_architecture> \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build ./vecgeom-build --target install -- -j6

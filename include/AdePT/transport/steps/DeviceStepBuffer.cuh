@@ -6,7 +6,7 @@
 #include <AdePT/transport/steps/GPUStep.hh>
 #include <AdePT/transport/support/Global.h>
 
-#include <VecCore/VecMath.h>
+#include <VecGeom/base/Math.h>
 
 #include <cstdio>
 
@@ -28,7 +28,7 @@ struct DeviceStepBufferView {
   {
     unsigned int maxVal = 0;
     for (unsigned int i = 0; i < fNThreads; ++i) {
-      maxVal = vecCore::math::Max(maxVal, fSlotCounter[i]);
+      maxVal = vecgeom::Max(maxVal, fSlotCounter[i]);
     }
     return maxVal;
   }

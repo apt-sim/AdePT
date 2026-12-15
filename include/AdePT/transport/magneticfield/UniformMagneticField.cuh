@@ -5,7 +5,6 @@
 
 #pragma once
 
-// #include <VecCore/Math.h>
 #include <VecGeom/base/Vector3D.h>
 
 class UniformMagneticField // : public VVectorField

@@ -170,7 +170,7 @@ inline __host__ __device__ void ConstFieldHelixStepper::DoStep(vecgeom::Vector3D
 
   Vector3D<Real_t> dir1Field(fUnit);
   Real_t UVdotUB = startDirection.Dot(dir1Field); //  Limit cases 0.0 and 1.0
-  Real_t dt2     = vecCore::Max(startDirection.Mag2() - UVdotUB * UVdotUB, Real_t(0.0));
+  Real_t dt2     = vecgeom::Max(startDirection.Mag2() - UVdotUB * UVdotUB, Real_t(0.0));
   Real_t sinVB   = sqrt(dt2) + kSmall;
 
   // radius has sign and determines the sense of rotation
@@ -199,7 +199,7 @@ inline __host__ __device__ void ConstFieldHelixStepper::DoStep(vecgeom::Vector3D
 
   Real_t phi = -step * Real_t(charge) * fBmag * fieldConstants::kB2C / momentum;
 
-  // printf("CVFHS> phi= %g \n", vecCore::Get(phi,0) );  // phi (scalar)  or phi[0] (vector)
+  // printf("CVFHS> phi= %g \n", vecgeom::Get(phi,0) );  // phi (scalar)  or phi[0] (vector)
 
   double cosphiD, sinphiD;
   sincos(phi, &sinphiD, &cosphiD);
@@ -220,10 +220,10 @@ bool ConstFieldHelixStepper::CheckModulus(Real_t &newdirX_v, Real_t &newdirY_v, 
   constexpr double perMillion = 1.0e-6;
 
   Real_t modulusDir = newdirX_v * newdirX_v + newdirY_v * newdirY_v + newdirZ_v * newdirZ_v;
-  typename vecCore::Mask<Real_t> goodDir;
-  goodDir = vecCore::math::Abs(modulusDir - Real_t(1.0)) < perMillion;
+  typename vecgeom::Mask<Real_t> goodDir;
+  goodDir = vecgeom::Abs(modulusDir - Real_t(1.0)) < perMillion;
 
-  bool allGood = vecCore::MaskFull(goodDir);
+  bool allGood = vecgeom::MaskFull(goodDir);
   assert(allGood && "Not all Directions are nearly 1");
 
   return allGood;
@@ -238,7 +238,7 @@ inline void ConstFieldHelixStepper::PrintStep(vecgeom::Vector3D<Real_t> const &s
 {
   // Debug printing of input & output
   printf(" HelixSteper::PrintStep \n");
-  const int vectorSize = vecCore::VectorSize<Real_t>();
+  const int vectorSize = vecgeom::VectorSize<Real_t>();
   Real_t x0, y0, z0, dirX0, dirY0, dirZ0;
   Real_t x, y, z, dx, dy, dz;
   x0    = startPosition.x();

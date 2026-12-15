@@ -13,7 +13,8 @@
 
 #include <AdePT/transport/support/Macros.h>
 
-#include <VecCore/VecMath.h>
+#include <VecGeom/base/LaneCompat.h>
+#include <VecGeom/base/Math.h>
 #include <VecGeom/base/Vector3D.h>
 
 /**
@@ -112,7 +113,7 @@ inline __host__ __device__ Real_t RkIntegrationDriver<Stepper_t, Real_t, Int_t, 
 
   Real_t stepAdvance = 0.0;
   // For first cord integration try full cordlength otherwise use last step from previous cord integration
-  Real_t htry = cordIters == 0 ? length : vecCore::Min(hgood, length);
+  Real_t htry = cordIters == 0 ? length : vecgeom::Min(hgood, length);
 
   bool done             = false;
   unsigned int numSteps = 0;
@@ -127,7 +128,7 @@ inline __host__ __device__ Real_t RkIntegrationDriver<Stepper_t, Real_t, Int_t, 
     allFailed = allFailed && !goodStep;
 
     done  = (stepAdvance >= length);
-    hgood = vecCore::Max(hnext, Real_t(fMinimumStep));
+    hgood = vecgeom::Max(hnext, Real_t(fMinimumStep));
 
 #ifdef RK_VERBOSE
     Real_t htryOld = htry;
@@ -141,7 +142,7 @@ inline __host__ __device__ Real_t RkIntegrationDriver<Stepper_t, Real_t, Int_t, 
         yStart[i] = yEnd[i];
         dydx[i]   = dydx_next[i]; // Using FSAL property !
       }
-      htry = vecCore::Min(hgood, length - stepAdvance);
+      htry = vecgeom::Min(hgood, length - stepAdvance);
     }
 #ifdef RK_VERBOSE
     if (Verbose > 1) {
@@ -216,7 +217,7 @@ inline __host__ __device__ bool RkIntegrationDriver<Stepper_t, Real_t, Int_t, Eq
     // Store next_dydx ...
 #if 1
     // New code - all threads run the same code, even power ...
-    hnext = htry * vecCore::Min(safetyFactor * vecCore::Pow(errmax_sq, Real_t(0.5) * growPower), max_step_increase);
+    hnext = htry * vecgeom::Min(safetyFactor * vecgeom::Pow(errmax_sq, Real_t(0.5) * growPower), max_step_increase);
 #else
     // Compute size of next Step
     hnext = (errmax_sq > errcon * errcon) ? h * safetyFactor * std::pow(errmax_sq, Real_t(0.5) * growPower)
@@ -232,7 +233,7 @@ inline __host__ __device__ bool RkIntegrationDriver<Stepper_t, Real_t, Int_t, Eq
     } else {
       // Step failed; compute the size of retrial Step.
       Real_t htemp = safetyFactor * htry * std::pow(errmax_sq, 0.5 * shrinkPower);
-      hnext        = vecCore::Max(htemp, max_step_decrease * htry);
+      hnext        = vecgeom::Max(htemp, max_step_decrease * htry);
       // no more than than a factor of 10 smaller
     }
   }
@@ -248,10 +249,10 @@ inline __host__ __device__ bool RkIntegrationDriver<Stepper_t, Real_t, Int_t, Eq
   constexpr float perMillion = 1.0e-6;
 
   Real_t modulusDir = newdirX * newdirX + newdirY * newdirY + newdirZ * newdirZ;
-  typename vecCore::Mask<Real_t> goodDir;
-  goodDir = vecCore::Abs(modulusDir - Real_t(1.0)) < perMillion;
+  typename vecgeom::Mask<Real_t> goodDir;
+  goodDir = vecgeom::Abs(modulusDir - Real_t(1.0)) < perMillion;
 
-  bool allGood = vecCore::MaskFull(goodDir);
+  bool allGood = vecgeom::MaskFull(goodDir);
   assert(allGood && "Not all Directions are nearly 1");
 
   return allGood;
@@ -267,7 +268,7 @@ inline __host__ __device__ void RkIntegrationDriver<Stepper_t, Real_t, Int_t, Eq
 {
   // Debug printing of input & output
   printf(" RKStepper::PrintStep \n");
-  const int vectorSize = vecCore::VectorSize<Real_t>();
+  const int vectorSize = vecgeom::VectorSize<Real_t>();
   Real_t x0, y0, z0, dirX0, dirY0, dirZ0;
   Real_t x, y, z, dx, dy, dz;
   x0    = startPosition.x();

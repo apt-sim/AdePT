@@ -32,8 +32,7 @@ The following packages are a required to build and run:
 - C/C++ Compiler with C++20 support
 - CUDA Toolkit (> 12 recommended, tested 10.1, min version TBD)
 - [Geant4](https://gitlab.cern.ch/geant4/geant4) > 11.0
-- VecCore [library](https://github.com/root-project/veccore) 0.8.2
-- VecGeom [library](https://gitlab.cern.ch/VecGeom/VecGeom) >= 2.2.1
+- VecGeom [library](https://gitlab.cern.ch/VecGeom/VecGeom) >= 2.3.0
 - G4HepEm [library](https://github.com/mnovak42/g4hepem) >= tag [20261106](https://github.com/mnovak42/g4hepem/tree/20261106)
 - optional: HepMC3 [library](https://gitlab.cern.ch/hepmc/HepMC3)
 
@@ -52,11 +51,7 @@ Note that the above assumes your spack configuration defaults to use a suitable 
 
 #### 2. Manually (recommended for developers)
 
-You can also build the packages manually as follows. To configure and build VecCore, simply run:
-```console
-$ cmake -S. -B./veccore-build -DCMAKE_INSTALL_PREFIX="<path_to_veccore_installation>"
-$ cmake --build ./veccore-build --target install
-```
+You can also build the packages manually as follows.
 
 Add your CUDA installation to the PATH and LD_LIBRARY_PATH environment variables, as in:
 ```console
@@ -69,13 +64,11 @@ Then, the required `cuda_architecture` is the compute capability without the `.`
 
 To configure and build VecGeom, use the configuration options below, using as <cuda_architecture> the value from the step above:
 ```console
-$ git checkout v2.2.1
+$ git checkout v2.3.0
 $ cmake -S. -B./vecgeom-build \
   -DCMAKE_INSTALL_PREFIX="<path_to_vecgeom_installation>" \
-  -DCMAKE_PREFIX_PATH="<path_to_veccore_installation>" \
-  -DVECGEOM_ENABLE_CUDA=ON \
+  -DVECGEOM_DEVICE_BACKEND=CUDA \
   -DVECGEOM_GDML=ON \
-  -DBACKEND=Scalar \
   -DCMAKE_CUDA_ARCHITECTURES=<cuda_architecture> \
   -DCMAKE_BUILD_TYPE=Release
 $ cmake --build ./vecgeom-build --target install -- -j 6 ### build using 6 threads and install
@@ -128,9 +121,9 @@ $ cmake -S. -B./adept-build \
    <otherargs>
 ```
 where `<otherargs>` are additional options from the Build Options below to configure the build.
-If one did not rely on an environment setup via CVMFS or Spack, one also must provide in `<otherargs>` the paths to the dependence libraries VecCore, VecGeom, G4HepEm, and optionally HepMC3
+If one did not rely on an environment setup via CVMFS or Spack, one also must provide in `<otherargs>` the paths to the dependence libraries VecGeom, G4HepEm, and optionally HepMC3
 ```console
-   -DCMAKE_PREFIX_PATH="<path_to_geant4_installation>;<path_to_veccore_installation>;<path_to_vecgeom_installation>;<path_to_g4hepem_installation>;<path_to_hepmc3_installation>"
+   -DCMAKE_PREFIX_PATH="<path_to_geant4_installation>;<path_to_vecgeom_installation>;<path_to_g4hepem_installation>;<path_to_hepmc3_installation>"
 ```
 
 #### Build Options
@@ -177,7 +170,7 @@ In order to include AdePT in a separate project we need to run:
 find_package(AdePT)
 ```
 
-Which has the same dependencies as before (VecGeom, VecCore and G4HepEM).
+Which has the same dependencies as before (VecGeom and G4HepEM).
 
 Then, for the targets using AdePT:
 

@@ -221,7 +221,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${_final_flags_str}")
 endif()
 
-
 #----------------------------------------------------------------------------#
 # Dependencies
 #----------------------------------------------------------------------------#
@@ -235,16 +234,6 @@ elseif(ADEPT_USE_HIP)
   set(ADEPT_DEVICE_RUNTIME hip::host)
   set(ADEPT_COVFIE_DEVICE covfie::hip)
 endif()
-
-#Find VecCore with correct backend
-set(VecCore_VERSION 0.5.2)
-if(ADEPT_USE_CUDA)
-  set(VecCore_BACKEND CUDA)
-else()
-  set(VecCore_BACKEND "")
-endif()
-find_package(VecCore ${VecCore_VERSION} REQUIRED COMPONENTS ${VecCore_BACKEND})
-message(STATUS "Using VecCore version ${Cyan}${VecCore_VERSION}${ColorReset}")
 
 # Before looking for other packages, try to find XercesC explicitly to avoid
 # problems with G4HepEm not finding Geant4 11.1 even though we find it here.
@@ -263,7 +252,7 @@ if(ADEPT_USE_CUDA AND NOT VecGeom_CUDA_FOUND)
 endif()
 if(ADEPT_USE_HIP AND NOT VecGeom_HIP_FOUND)
   message(FATAL_ERROR
-    "AdePT requires a VecGeom build with HIP support (VECGEOM_ENABLE_HIP) when ADEPT_COMPUTE_BACKEND=HIP."
+    "AdePT requires a VecGeom build with HIP support (VECGEOM_DEVICE_BACKEND=HIP) when ADEPT_COMPUTE_BACKEND=HIP."
   )
 endif()
 
