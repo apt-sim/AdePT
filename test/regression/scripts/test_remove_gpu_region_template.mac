@@ -16,6 +16,7 @@
 /adept/setVerbosity 0
 /adept/setMillionsOfTrackSlots 1
 /adept/setMillionsOfHitSlots 1
+/adept/setCUDAStackLimit 8192
 /adept/setCPUCapacityFactor 2.5
 /adept/setTrackInAllRegions true
 /adept/removeGPURegion Layer3
