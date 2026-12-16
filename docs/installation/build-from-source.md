@@ -5,7 +5,15 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Build From Source
 
+This page covers the configuration of AdePT itself. First install the dependencies, built for the GPU backend you
+target (CUDA or HIP), as described in [Install Dependencies](install-dependencies.md).
+
 ## Configure
+
+### NVIDIA GPUs (CUDA)
+
+CUDA is the default backend (`ADEPT_COMPUTE_BACKEND=CUDA`). It needs VecGeom built with `VECGEOM_DEVICE_BACKEND=CUDA`
+and G4HepEm built with `G4HepEm_CUDA_BUILD=ON`.
 
 ```console
 cmake -S . -B ./adept-build \
@@ -14,11 +22,33 @@ cmake -S . -B ./adept-build \
   <otherargs>
 ```
 
-If not using CVMFS, pass dependency prefixes:
+### AMD GPUs (HIP)
+
+The HIP backend uses the ROCm compiler and needs VecGeom built with `VECGEOM_DEVICE_BACKEND=HIP` and G4HepEm built with
+`G4HepEm_HIP_BUILD=ON`.
 
 ```console
--DCMAKE_PREFIX_PATH="<path_to_geant4_installation>;<path_to_veccore_installation>;<path_to_vecgeom_installation>;<path_to_g4hepem_installation>;<path_to_hepmc3_installation>"
+cmake -S . -B ./adept-build \
+  -DADEPT_COMPUTE_BACKEND=HIP \
+  -DCMAKE_CXX_COMPILER=amdclang++ \
+  -DCMAKE_HIP_COMPILER=amdclang++ \
+  -DCMAKE_HIP_ARCHITECTURES=<gfx_target> \
+  -DCMAKE_BUILD_TYPE=Release \
+  <otherargs>
 ```
+
+See [Running on AMD GPUs](#running-on-amd-gpus-hip) for the required run-time setting.
+
+### Both backends
+
+If not using CVMFS, pass dependency prefixes (for HIP, also the ROCm installation):
+
+```console
+-DCMAKE_PREFIX_PATH="<path_to_geant4_installation>;<path_to_vecgeom_installation>;<path_to_g4hepem_installation>;<path_to_hepmc3_installation>"
+```
+
+The AdePT library type (static or shared) is taken from Geant4, to avoid mixing static and shared Geant4 libraries.
+With shared libraries the device code is linked into `libadept_*_final.so`, which host-only clients link or load.
 
 ## Build
 
@@ -30,6 +60,7 @@ cmake --build ./adept-build -- -j6
 
 | Option | Default | Description |
 | --- | :---: | --- |
+| `ADEPT_COMPUTE_BACKEND` | `CUDA` | GPU backend: `CUDA` or `HIP` |
 | `ADEPT_USE_EXT_BFIELD` | `OFF` | Use external B field from file via the covfie library. If ON, the constant field values are ignored and only B fields from file are accepted! |
 | `ADEPT_USE_SPLIT_KERNELS` | `OFF` | Run split version of the transport kernels |
 | `ADEPT_USE_SURF` | `OFF` | Enable surface model navigation on GPU (still in development, unstable for geometries with overlaps) |
@@ -46,6 +77,14 @@ cmake --build ./adept-build -- -j6
 The public build options are recorded in the generated header `AdePT/AdePTBuildFlags.hh`, which is part of the
 installation and included by the AdePT headers themselves. Consumers therefore do not need to pass any of these
 options as compile definitions; a definition that disagrees with the installation is rejected with a compile error.
+
+## Running on AMD GPUs (HIP)
+
+Set `GPU_MAX_HW_QUEUES=8` at run time. HIP maps streams onto this many in-order hardware queues (default 4). The
+transport creates 10 streams; with too few queues, a stream waiting on an event also stalls the streams sharing its
+queue. On an RX 7900 XTX, 8 queues gave 1.25x in the event loop over the default; 10 queues gave no further gain. Each hardware queue reserves its own
+scratch memory for the device stack (`/adept/setCUDAStackLimit`), sized for the whole GPU, so device memory use grows
+with `GPU_MAX_HW_QUEUES` times the stack limit. AdePT prints a warning when the variable is unset or below 8.
 
 ## Optional: Run Tests
 

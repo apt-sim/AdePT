@@ -39,8 +39,6 @@
 constexpr unsigned int Nvar = 6; // Number of integration variables
 constexpr int charge        = -1;
 
-// using namespace vecCore::math;
-
 template <typename T>
 using vec3 = vecgeom::Vector3D<T>;
 
@@ -91,7 +89,7 @@ void IntegrateForDistance(const UniformMagneticField &magField, const Real_t max
                                             magField, yNextOut, dydxNextOut, stepSizeNextOut);
 
     done          = (totalDistanceDone >= maxDistance);
-    stepSizeTryIn = vecCore::Max(minStepSize, stepSizeNextOut);
+    stepSizeTryIn = vecgeom::Max(minStepSize, stepSizeNextOut);
     if (goodStep) {
       // Adopt the accepted end point also for the final step: IntegrateStep already advanced
       // totalDistanceDone, so recording the pre-step position here would pair the start of the
@@ -101,7 +99,7 @@ void IntegrateForDistance(const UniformMagneticField &magField, const Real_t max
         yCurrentIn[i]    = yNextOut[i];
         dydxCurrentIn[i] = dydxNextOut[i]; // Using FSAL property !
       }
-      if (!done) stepSizeTryIn = vecCore::Min(stepSizeTryIn, maxDistance - totalDistanceDone);
+      if (!done) stepSizeTryIn = vecgeom::Min(stepSizeTryIn, maxDistance - totalDistanceDone);
     }
 
     IntegrationPoint<Real_t> currentPoint;
@@ -163,7 +161,7 @@ void IntegrateForDistanceAnchored(const UniformMagneticField &magField, const do
     bool goodStep      = Driver_t::IntegrateStep(yCurrentIn, dydxCurrentIn, charge, stepDistance, stepSizeTryIn,
                                                  anchoredField, yNextOut, dydxNextOut, stepSizeNextOut);
 
-    stepSizeTryIn = vecCore::Max(minStepSize, stepSizeNextOut);
+    stepSizeTryIn = vecgeom::Max(minStepSize, stepSizeNextOut);
     if (goodStep) {
       totalDistanceDone += double(stepDistance);
       // Move the anchor to the accepted end point. The FSAL derivative stays
@@ -178,7 +176,7 @@ void IntegrateForDistanceAnchored(const UniformMagneticField &magField, const do
         dydxCurrentIn[i] = dydxNextOut[i];
     }
     done = (totalDistanceDone >= maxDistance);
-    if (!done) stepSizeTryIn = vecCore::Min(stepSizeTryIn, float(maxDistance - totalDistanceDone));
+    if (!done) stepSizeTryIn = vecgeom::Min(stepSizeTryIn, float(maxDistance - totalDistanceDone));
 
     IntegrationPoint<double> currentPoint;
     currentPoint.position = anchor;

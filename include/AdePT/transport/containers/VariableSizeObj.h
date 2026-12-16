@@ -10,7 +10,7 @@
  * This is decomposed in the content part (VariableSizeObj) and the interface
  * part (VariableSizeObjectInterface) so that the variable size part can be placed
  * at the end of the object. Derived types must decorate the implementation methods with
- * appropriate __host__ __device__ qualifiers (or use the macros pre-defined in VecCore) for
+ * appropriate __host__ __device__ qualifiers (or use VecGeom's VECGEOM_FUNCTION macros) for
  * usage on GPU.
  *
  * Use in derived classes

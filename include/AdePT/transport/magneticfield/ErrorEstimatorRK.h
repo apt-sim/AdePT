@@ -67,5 +67,5 @@ ErrorEstimatorRK::EstimateSquareError(const Real_t yEstError[], // [fNoComponent
   Real_t sumerr_sq = yEstError[3] * yEstError[3] + yEstError[4] * yEstError[4] + yEstError[5] * yEstError[5];
   errmom_sq        = fInvEpsilonRelSq * invMagMomentumSq * sumerr_sq;
 
-  return vecCore::math::Max(errpos_sq, errmom_sq); // Maximum Square Error
+  return vecgeom::Max(errpos_sq, errmom_sq); // Maximum Square Error
 }

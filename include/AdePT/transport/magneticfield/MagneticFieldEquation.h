@@ -11,7 +11,6 @@
 
 #include <AdePT/transport/support/PhysicalConstants.h>
 
-// #include <VecCore/Math.h>
 #include <VecGeom/base/Vector3D.h>
 
 #include <iostream> // For cout only
@@ -134,9 +133,7 @@ inline __host__ __device__ void MagneticFieldEquation<MagField_t>::Force(vecgeom
                                                                          Real_t &dpx_ds, Real_t &dpy_ds, Real_t &dpz_ds)
 {
   Real_t inv_momentum_mag =
-      Real_t(1.) /
-      // vecCore::math::Sqrt
-      std::sqrt(momentum[0] * momentum[0] + momentum[1] * momentum[1] + momentum[2] * momentum[2]);
+      Real_t(1.) / std::sqrt(momentum[0] * momentum[0] + momentum[1] * momentum[1] + momentum[2] * momentum[2]);
   //    = vdt::fast_isqrt_general( momentum_sqr, 2); // Alternative
 
   dpx_ds = (momentum[1] * Bfield[2] - momentum[2] * Bfield[1]); //    Ax = a*(Vy*Bz - Vz*By)
@@ -187,7 +184,6 @@ MagneticFieldEquation<MagField_t>::
 /**************************************************************
 {
   Real_t inv_momentum_mag = Real_t(1.) /
-     // vecCore::math::Sqrt
      std::sqrt
         (momx * momx + momy * momy + momz * momz);
   //    = vdt::fast_isqrt_general( momentum_sqr, 2); // Alternative

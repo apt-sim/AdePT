@@ -50,6 +50,7 @@ $CI_TEST_DIR/python_scripts/macro_generator.py \
     --num_events ${num_events} \
     --num_trackslots ${num_trackslots} \
     --num_hitslots ${num_hitslots} \
+    --cuda_stack_limit 4096 \
     --cpu_capacity_factor ${cpu_capacity_factor} \
     --gun_number ${gun_number} \
     --track_in_all_regions True\

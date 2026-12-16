@@ -138,11 +138,11 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
 {
   const double cosStart = startDirection.Dot(chordDir);
   const double cosEnd   = endDirection.Dot(chordDir);
-  if (vecCore::Min(cosStart, cosEnd) <= 0.) return 0.5 * arcLength;
+  if (vecgeom::Min(cosStart, cosEnd) <= 0.) return 0.5 * arcLength;
 
   const double tanHalfStart = startDirection.Cross(chordDir).Mag() / (1. + cosStart);
   const double tanHalfEnd   = endDirection.Cross(chordDir).Mag() / (1. + cosEnd);
-  return 0.5 * chordLen * vecCore::Max(tanHalfStart, tanHalfEnd);
+  return 0.5 * chordLen * vecgeom::Max(tanHalfStart, tanHalfEnd);
 }
 
 // Determine the step along curved trajectory for charged particles in a field.
@@ -189,7 +189,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   // below then have to resolve.
   const double chordArcLength = kChordArcFactor * safeLength;
   double maxNextSafeMove =
-      vecCore::Max(current_state.IsOnBoundary() ? double(safeLength) : chordArcLength, safetyCache.SafetyAt(position));
+      vecgeom::Max(current_state.IsOnBoundary() ? double(safeLength) : chordArcLength, safetyCache.SafetyAt(position));
   int chordIters         = 0;   ///< number of iterations for this integration
   Real_t last_good_step  = 0.0; ///< to be reused for next cord iteration
   bool found_end         = false;
@@ -232,7 +232,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
     double safetyAtChordStart = safetyCache.SafetyAt(position);
 
     // Note: safeArc is not limited by geometry, so after pushing we need to validate that we have not crossed
-    const double safeArc = vecCore::Min(remains, maxNextSafeMove);
+    const double safeArc = vecgeom::Min(remains, maxNextSafeMove);
     // Until a crossing is refined, keep the step hint of this integration, to take the first chord again exactly (see
     // below). Advance tries the whole arc at once in the first integration of a call and starts from the hint
     // otherwise, so in the first integration the arc itself is the hint that reproduces it.
@@ -306,12 +306,12 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       // grows with the square of the arc length, so this aims just below deltaChord.
       double reducedArc = kChordRetryFraction * double(arcAdvanced) * sqrt(fieldConstants::deltaChord / chordDistance);
       // After a retry that was too far as well, take at most half the arc (see kRepeatedRetryFraction).
-      if (chordRetries > 0) reducedArc = vecCore::Min(reducedArc, kRepeatedRetryFraction * double(arcAdvanced));
+      if (chordRetries > 0) reducedArc = vecgeom::Min(reducedArc, kRepeatedRetryFraction * double(arcAdvanced));
       ++chordRetries;
       // As for any arc, the geometry safety may allow a longer one, which then needs no chord check. The comparison
       // uses the requested length: in mixed precision the integrated length can round up above the safety, and a
       // retry at the safety would then repeat the same arc.
-      maxNextSafeMove   = safetyAtChordStart < safeArc ? vecCore::Max(reducedArc, safetyAtChordStart) : reducedArc;
+      maxNextSafeMove   = safetyAtChordStart < safeArc ? vecgeom::Max(reducedArc, safetyAtChordStart) : reducedArc;
       continueIteration = true;
       ++chordIters;
 #if ADEPT_DEBUG_TRACK > 0
@@ -358,7 +358,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
 #endif
 
       // A safety-enlarged arc does not enlarge the curvature allowance for the next arc.
-      maxNextSafeMove   = vecCore::Max(chordArcLength, safetyCache.SafetyAt(position));
+      maxNextSafeMove   = vecgeom::Max(chordArcLength, safetyCache.SafetyAt(position));
       safetyRefreshed   = false;
       continueIteration = true;
     } else if (firstChordArc > 0. && stepDone == 0 && current_state.IsOnBoundary() &&
@@ -392,7 +392,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       // The probe is also bounded by this RK chord so any accepted
       // distance stays inside the integrated endpoint used for the
       // chord interpolation below.
-      const double directionProbeLimit = vecCore::Min(chordLen, vecCore::Min(remains, kBoundaryAmbiguity));
+      const double directionProbeLimit = vecgeom::Min(chordLen, vecgeom::Min(remains, kBoundaryAmbiguity));
 
       vecgeom::NavigationState directionState;
       current_state.CopyTo(&directionState);
@@ -461,7 +461,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
           move = directionMove;
           position += move * direction;
         } else {
-          double fraction = vecCore::Max(move / chordLen, 0.);
+          double fraction = vecgeom::Max(move / chordLen, 0.);
           position += move * chordDir;
           direction   = direction * (1.0 - fraction) + endDirection * fraction;
           direction   = direction.Unit();
@@ -480,7 +480,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       assert(next_state.IsOnBoundary());
       // assert( linearStep == chordLen );
 
-      double fraction = vecCore::Max(move / chordLen, 0.); // linearStep
+      double fraction = vecgeom::Max(move / chordLen, 0.); // linearStep
 
       // The chord meets the surface at the fraction f of its length. There, a circular arc lies 4 f (1 - f) times
       // the chord distance away from the chord, which estimates how far the crossing point found on the chord is

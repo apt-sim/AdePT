@@ -9,16 +9,18 @@ AdePT requires the following software stack:
 
 - CMake >= 3.25.2
 - C/C++ compiler with C++20 support
-- CUDA toolkit (CUDA 12+ recommended)
+- CUDA (12+ recommended) for NVIDIA GPUs, or ROCm (7.0+) for AMD GPUs
 - Geant4 > 11.0
-- VecCore
-- VecGeom >= 2.2.1 (with CUDA support)
-- G4HepEm >= tag [20261106](https://github.com/mnovak42/g4hepem/tree/20261106) (with CUDA support)
+- VecGeom >= 2.3.0, built with CUDA or HIP support
+- G4HepEm >= tag [20261211](https://github.com/Geant4/g4hepem/releases/tag/20261211), built with CUDA or HIP support
 - Optional: HepMC3
+
+VecGeom and G4HepEm must be built for the same GPU backend as AdePT (CUDA or HIP).
 
 ## Recommended: CVMFS Environment
 
-If CVMFS is available, this is the fastest way to get a compatible stack:
+If CVMFS is available, this is the fastest way to get a compatible stack for NVIDIA GPUs. The view provides CUDA
+builds of the dependencies; for AMD GPUs (HIP), build them manually as described below.
 
 ```console
 source /cvmfs/sft.cern.ch/lcg/views/devAdePT/latest/x86_64-el9-gcc13-opt/setup.sh
@@ -31,27 +33,35 @@ Then, one can proceed to build AdePT itself.
 
 ## Manual Dependency Builds (Developer Path)
 
-Use this when you need full control over versions and build options.
-
-### VecCore
-
-```console
-cmake -S . -B ./veccore-build \
-  -DCMAKE_INSTALL_PREFIX=<path_to_veccore_installation>
-cmake --build ./veccore-build --target install -- -j6
-```
+Use this when you need full control over versions and build options, or to build for AMD GPUs.
 
 ### VecGeom
 
+For NVIDIA GPUs (CUDA):
+
 ```console
-git checkout v2.2.1
+git checkout v2.3.0
 cmake -S . -B ./vecgeom-build \
   -DCMAKE_INSTALL_PREFIX=<path_to_vecgeom_installation> \
-  -DCMAKE_PREFIX_PATH=<path_to_veccore_installation> \
-  -DVECGEOM_ENABLE_CUDA=ON \
+  -DVECGEOM_DEVICE_BACKEND=CUDA \
   -DVECGEOM_GDML=ON \
-  -DBACKEND=Scalar \
   -DCMAKE_CUDA_ARCHITECTURES=<cuda_architecture> \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build ./vecgeom-build --target install -- -j6
+```
+
+For AMD GPUs (HIP), with the ROCm compiler:
+
+```console
+git checkout v2.3.0
+cmake -S . -B ./vecgeom-build \
+  -DCMAKE_INSTALL_PREFIX=<path_to_vecgeom_installation> \
+  -DVECGEOM_DEVICE_BACKEND=HIP \
+  -DVECGEOM_GDML=ON \
+  -DCMAKE_CXX_COMPILER=amdclang++ \
+  -DCMAKE_HIP_COMPILER=amdclang++ \
+  -DCMAKE_HIP_ARCHITECTURES=<gfx_target> \
+  -DCMAKE_PREFIX_PATH=<path_to_rocm_installation> \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build ./vecgeom-build --target install -- -j6
 ```
@@ -78,10 +88,11 @@ cmake --build ./geant4-build --target install -- -j6
 
 ### G4HepEm
 
-Use tag `20261106` or newer.
+Use tag `20261211` or newer: it provides the Woodcock tracking support for production-cut subregions required by
+AdePT and is the first tag with HIP support. CMake does not check the date-tag requirement.
 
 ```console
-git checkout 20261106 # or take the latest master
+git checkout 20261211 # or take the latest master
 cmake -S . -B ./g4hepem-build \
   -DCMAKE_INSTALL_PREFIX=<path_to_g4hepem_installation> \
   -DCMAKE_PREFIX_PATH=<path_to_geant4_installation> \
@@ -89,6 +100,9 @@ cmake -S . -B ./g4hepem-build \
   -DG4HepEm_CUDA_BUILD=ON
 cmake --build ./g4hepem-build --target install -- -j6
 ```
+
+For AMD GPUs, replace `-DG4HepEm_CUDA_BUILD=ON` by `-DG4HepEm_HIP_BUILD=ON` and add the ROCm installation to
+`CMAKE_PREFIX_PATH` (`"<path_to_geant4_installation>;<path_to_rocm_installation>"`).
 
 ### Optional: HepMC3
 

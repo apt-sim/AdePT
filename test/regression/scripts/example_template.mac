@@ -21,7 +21,7 @@
 /adept/setMillionsOfTrackSlots $num_trackslots
 /adept/setMillionsOfHitSlots $num_hitslots
 /adept/setCPUCapacityFactor $cpu_capacity_factor
-/adept/setCUDAStackLimit 8192
+/adept/setCUDAStackLimit $cuda_stack_limit
 $finish_last_n_particles_on_cpu
 $direct_handoff
 
