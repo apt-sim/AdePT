@@ -16,6 +16,8 @@
 #include "G4Tokenizer.hh"
 #include "G4Exception.hh"
 
+#include <mutex>
+
 namespace {
 void ReportLockedTransportInitializationOption(G4UIcommand *command)
 {
@@ -23,6 +25,14 @@ void ReportLockedTransportInitializationOption(G4UIcommand *command)
   description << command->GetCommandPath()
               << " cannot be changed after AdePT initialization has started. Set it before the first run.";
   command->CommandFailed(description);
+}
+
+void WarnDeprecatedCommand(const G4UIcommand *command, const G4UIcommand *replacement)
+{
+  G4ExceptionDescription description;
+  description << command->GetCommandPath() << " is deprecated and will be removed. Use "
+              << replacement->GetCommandPath() << " instead.";
+  G4Exception("AdePTConfigurationMessenger::SetNewValue", "DeprecatedCommand", JustWarning, description);
 }
 } // namespace
 
@@ -72,11 +82,11 @@ AdePTConfigurationMessenger::AdePTConfigurationMessenger(AdePTConfiguration *ade
       "Sets the HitBuffer safety factor for stalling the GPU. If nParticlesInFlight * HitBufferSafetyFactor > "
       "NumHitSlotsLeft, the GPU will stall. Default: 1.5 ");
 
-  fSetCUDAStackLimitCmd = std::make_unique<G4UIcmdWithAnInteger>("/adept/setCUDAStackLimit", this);
-  fSetCUDAStackLimitCmd->SetGuidance("Set the CUDA device stack limit");
+  fSetDeviceStackLimitCmd = std::make_unique<G4UIcmdWithAnInteger>("/adept/setDeviceStackLimit", this);
+  fSetDeviceStackLimitCmd->SetGuidance("Set the device stack limit in bytes");
 
-  fSetCUDAHeapLimitCmd = std::make_unique<G4UIcmdWithAnInteger>("/adept/setCUDAHeapLimit", this);
-  fSetCUDAHeapLimitCmd->SetGuidance("Set the CUDA device heap limit");
+  fSetDeviceHeapLimitCmd = std::make_unique<G4UIcmdWithAnInteger>("/adept/setDeviceHeapLimit", this);
+  fSetDeviceHeapLimitCmd->SetGuidance("Set the device heap limit in bytes");
 
   // ADEPT_DOCS_SECTION: Specify the regions where the GPU is used
   fSetTrackInAllRegionsCmd = std::make_unique<G4UIcmdWithABool>("/adept/setTrackInAllRegions", this);
@@ -190,6 +200,13 @@ AdePTConfigurationMessenger::AdePTConfigurationMessenger(AdePTConfiguration *ade
       "If not set, the Geant4 setting is used. "
       "NOTE: This is only true for the AdePTPhysics in the examples! In all other physics lists the setting is"
       " taken directly from Geant4 and this parameter does not change it.");
+
+  // ADEPT_DOCS_SECTION: Deprecated commands
+  fSetCUDAStackLimitCmd = std::make_unique<G4UIcmdWithAnInteger>("/adept/setCUDAStackLimit", this);
+  fSetCUDAStackLimitCmd->SetGuidance("Deprecated, use /adept/setDeviceStackLimit");
+
+  fSetCUDAHeapLimitCmd = std::make_unique<G4UIcmdWithAnInteger>("/adept/setCUDAHeapLimit", this);
+  fSetCUDAHeapLimitCmd->SetGuidance("Deprecated, use /adept/setDeviceHeapLimit");
 }
 
 //....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
@@ -259,10 +276,18 @@ void AdePTConfigurationMessenger::SetNewValue(G4UIcommand *command, G4String new
 #endif
   } else if (command == fSetCovfieFileCmd.get()) {
     fAdePTConfiguration->SetCovfieBfieldFile(newValue);
+  } else if (command == fSetDeviceStackLimitCmd.get()) {
+    fAdePTConfiguration->SetDeviceStackLimit(fSetDeviceStackLimitCmd->GetNewIntValue(newValue));
+  } else if (command == fSetDeviceHeapLimitCmd.get()) {
+    fAdePTConfiguration->SetDeviceHeapLimit(fSetDeviceHeapLimitCmd->GetNewIntValue(newValue));
   } else if (command == fSetCUDAStackLimitCmd.get()) {
-    fAdePTConfiguration->SetCUDAStackLimit(fSetCUDAStackLimitCmd->GetNewIntValue(newValue));
+    static std::once_flag warned;
+    std::call_once(warned, WarnDeprecatedCommand, command, fSetDeviceStackLimitCmd.get());
+    fAdePTConfiguration->SetDeviceStackLimit(fSetCUDAStackLimitCmd->GetNewIntValue(newValue));
   } else if (command == fSetCUDAHeapLimitCmd.get()) {
-    fAdePTConfiguration->SetCUDAHeapLimit(fSetCUDAHeapLimitCmd->GetNewIntValue(newValue));
+    static std::once_flag warned;
+    std::call_once(warned, WarnDeprecatedCommand, command, fSetDeviceHeapLimitCmd.get());
+    fAdePTConfiguration->SetDeviceHeapLimit(fSetCUDAHeapLimitCmd->GetNewIntValue(newValue));
   } else if (command == fSetAdePTSeedCmd.get()) {
     fAdePTConfiguration->SetAdePTSeed(fSetAdePTSeedCmd->GetNewIntValue(newValue));
   } else if (command == fSetFinishOnCpuCmd.get()) {

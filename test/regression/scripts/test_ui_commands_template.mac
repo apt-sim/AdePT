@@ -45,11 +45,11 @@
 # Sets the HitBuffer safety factor for stalling the GPU. If nParticlesInFlight * HitBufferSafetyFactor > "
 # NumHitSlotsLeft, the GPU will stall. Default: 1.5
 
-/adept/setCUDAStackLimit 8192
-# Set the CUDA device stack limit
+/adept/setDeviceStackLimit 8192
+# Set the device stack limit in bytes
 
-/adept/setCUDAHeapLimit 8192
-# Set the CUDA device heap limit
+/adept/setDeviceHeapLimit 8192
+# Set the device heap limit in bytes
 
 
 
@@ -148,6 +148,16 @@
 # if true, this configures G4HepEm to use energy loss fluctuations. This affects both CPU and GPU transport
 # NOTE: This is only true for the AdePTPhysics in the examples! In all other physics lists the setting is
 # taken directly from Geant4 and this parameter does not change it.
+
+
+### ------------
+### Deprecated commands:
+
+/adept/setCUDAStackLimit 8192
+# Deprecated, use /adept/setDeviceStackLimit
+
+/adept/setCUDAHeapLimit 8192
+# Deprecated, use /adept/setDeviceHeapLimit
 
 
 ## =============================================================================

@@ -21,7 +21,8 @@
 /adept/setMillionsOfTrackSlots $num_trackslots
 /adept/setMillionsOfHitSlots $num_hitslots
 /adept/setCPUCapacityFactor $cpu_capacity_factor
-/adept/setCUDAStackLimit $cuda_stack_limit
+## The drift tests run this macro with the master executable too: use /adept/setDeviceStackLimit once master has it
+/adept/setCUDAStackLimit $device_stack_limit
 $finish_last_n_particles_on_cpu
 $direct_handoff
 

@@ -39,11 +39,11 @@ private:
   unsigned int fTrackCapacity{0};         ///< Number of track slots to allocate on device
   unsigned int fStepCapacity{0};          ///< Number of step slots to allocate on device
   int fDebugLevel{0};                     ///< Debug level
-  int fCUDAStackLimit{0};                 ///< CUDA device stack limit
-  int fCUDAHeapLimit{0};                  ///< CUDA device heap limit
+  int fDeviceStackLimit{0};               ///< Device stack limit
+  int fDeviceHeapLimit{0};                ///< Device heap limit
   unsigned short fLastNParticlesOnCPU{0}; ///< Number N of last N particles that are finished on CPU
   unsigned short fMaxWDTIter{5};          ///< Maximum number of Woodcock tracking iterations per step
-  std::unique_ptr<GPUstate, GPUstateDeleter> fGPUstate{nullptr}; ///< CUDA state placeholder
+  std::unique_ptr<GPUstate, GPUstateDeleter> fGPUstate{nullptr}; ///< Device state placeholder
   std::unique_ptr<TrackBuffer> fBuffer{nullptr}; ///< Buffers for transferring tracks between host and device
   std::unique_ptr<AdePTG4HepEmState>
       fAdePTG4HepEmState; ///< Transport-owned wrapper around `G4HepEmData` and copied `G4HepEmParameters`

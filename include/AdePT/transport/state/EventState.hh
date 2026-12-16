@@ -7,7 +7,7 @@ namespace adept::transport {
 
 struct GPUstate;
 
-// Keep the public transport header independent of the full CUDA-side GPUstate
+// Keep the public transport header independent of the full device-side GPUstate
 // definition while still allowing unique_ptr ownership.
 struct GPUstateDeleter {
   void operator()(GPUstate *ptr);

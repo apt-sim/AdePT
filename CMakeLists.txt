@@ -523,7 +523,7 @@ set(ADEPT_CORE_SRCS
 set(ADEPT_G4_INTEGRATION_SRCS
   src/g4integration/config/AdePTConfiguration.cc
   src/g4integration/config/AdePTConfigurationMessenger.cc
-  src/g4integration/cuda/G4IntegrationRdcFacade.cu
+  src/g4integration/device/G4IntegrationRdcFacade.cu
   src/g4integration/geometry/AdePTGeometryBridge.cpp
   src/g4integration/physics_constructors/G4EmStandardPhysics_AdePT.cc
   src/g4integration/physics_constructors/G4EmStandardPhysics_HepEm.cc

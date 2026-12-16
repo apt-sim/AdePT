@@ -88,7 +88,7 @@ the particle definitions:
 fAdePTConfiguration = new AdePTConfiguration();
 
 // Optional AdePT-side defaults. If these are set in ConstructProcess(), they override the usual /adept/* macro commands, since those are normally processed before /run/initialize. This might be useful to avoid having to call many UI commands for a fixed setup.
-fAdePTConfiguration->SetCUDAStackLimit(8192);
+fAdePTConfiguration->SetDeviceStackLimit(8192);
 fAdePTConfiguration->SetTrackInAllRegions(true);
 fAdePTConfiguration->SetCallUserActions(true);
 fAdePTConfiguration->SetReturnFirstAndLastStep(true);

@@ -100,8 +100,10 @@ public:
   void SetHitBufferSafetyFactor(double HitBufferSafetyFactor) { fHitBufferSafetyFactor = HitBufferSafetyFactor; }
   void SetAdePTSeed(int seed) { fAdePTSeed = static_cast<uint64_t>(seed); }
 
-  void SetCUDAStackLimit(int limit) { fCUDAStackLimit = limit; }
-  void SetCUDAHeapLimit(int limit) { fCUDAHeapLimit = limit; }
+  void SetDeviceStackLimit(int limit) { fDeviceStackLimit = limit; }
+  void SetDeviceHeapLimit(int limit) { fDeviceHeapLimit = limit; }
+  [[deprecated("use SetDeviceStackLimit")]] void SetCUDAStackLimit(int limit) { SetDeviceStackLimit(limit); }
+  [[deprecated("use SetDeviceHeapLimit")]] void SetCUDAHeapLimit(int limit) { SetDeviceHeapLimit(limit); }
   void SetLastNParticlesOnCPU(int Nparticles) { fLastNParticlesOnCPU = Nparticles; }
   /// @brief Hand tracks returned by the GPU back to Geant4 as soon as they arrive on the host.
   /// @details Off by default. When off, returned tracks are replayed in a fixed order once the GPU has finished the
@@ -146,8 +148,10 @@ public:
   std::optional<bool> GetEnergyLossFluctuation() const { return fSetEnergyLossFluctuation; }
   int GetNumThreads() const { return fNumThreads; };
   int GetVerbosity() const { return fVerbosity; };
-  int GetCUDAStackLimit() const { return fCUDAStackLimit; }
-  int GetCUDAHeapLimit() const { return fCUDAHeapLimit; }
+  int GetDeviceStackLimit() const { return fDeviceStackLimit; }
+  int GetDeviceHeapLimit() const { return fDeviceHeapLimit; }
+  [[deprecated("use GetDeviceStackLimit")]] int GetCUDAStackLimit() const { return GetDeviceStackLimit(); }
+  [[deprecated("use GetDeviceHeapLimit")]] int GetCUDAHeapLimit() const { return GetDeviceHeapLimit(); }
   uint64_t GetAdePTSeed() const { return fAdePTSeed; }
 
   unsigned short GetLastNParticlesOnCPU() const { return fLastNParticlesOnCPU; }
@@ -186,8 +190,8 @@ private:
   std::optional<bool> fSetEnergyLossFluctuation; // unset: keep the Geant4 setting
   int fNumThreads{-1};
   int fVerbosity{0};
-  int fCUDAStackLimit{0};
-  int fCUDAHeapLimit{0};
+  int fDeviceStackLimit{0};
+  int fDeviceHeapLimit{0};
   uint64_t fAdePTSeed{1234567};
   float fHitBufferFlushThreshold{0.8};
   float fCPUCapacityFactor{2.5};

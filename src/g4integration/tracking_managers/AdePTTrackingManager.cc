@@ -48,14 +48,14 @@ std::weak_ptr<AdePTTransport> &SharedAdePTTransportStorage()
 AdePTTransportConfig MakeAdePTTransportConfig(const AdePTConfiguration &configuration)
 {
   AdePTTransportConfig transportConfig;
-  transportConfig.adeptSeed      = configuration.GetAdePTSeed();
-  const auto numThreads          = configuration.GetNumThreads();
-  transportConfig.numThreads     = numThreads > 0 ? static_cast<unsigned int>(numThreads) : 0u;
-  transportConfig.trackCapacity  = static_cast<unsigned int>(1024 * 1024 * configuration.GetMillionsOfTrackSlots());
-  transportConfig.stepCapacity   = static_cast<unsigned int>(1024 * 1024 * configuration.GetMillionsOfHitSlots());
-  transportConfig.debugLevel     = configuration.GetVerbosity();
-  transportConfig.cudaStackLimit = configuration.GetCUDAStackLimit();
-  transportConfig.cudaHeapLimit  = configuration.GetCUDAHeapLimit();
+  transportConfig.adeptSeed        = configuration.GetAdePTSeed();
+  const auto numThreads            = configuration.GetNumThreads();
+  transportConfig.numThreads       = numThreads > 0 ? static_cast<unsigned int>(numThreads) : 0u;
+  transportConfig.trackCapacity    = static_cast<unsigned int>(1024 * 1024 * configuration.GetMillionsOfTrackSlots());
+  transportConfig.stepCapacity     = static_cast<unsigned int>(1024 * 1024 * configuration.GetMillionsOfHitSlots());
+  transportConfig.debugLevel       = configuration.GetVerbosity();
+  transportConfig.deviceStackLimit = configuration.GetDeviceStackLimit();
+  transportConfig.deviceHeapLimit  = configuration.GetDeviceHeapLimit();
   transportConfig.lastNParticlesOnCPU          = configuration.GetLastNParticlesOnCPU();
   transportConfig.maxWDTIter                   = configuration.GetMaxWDTIter();
   transportConfig.kernelOptions.returnAllSteps = configuration.GetReturnAllSteps();

@@ -3,7 +3,7 @@
 
 /**
  * @file test_variable_size_obj_allocator.cu
- * @brief Unit tests for CPU and CUDA variable-size object allocators.
+ * @brief Unit tests for CPU and device variable-size object allocators.
  */
 
 #include <AdePT/transport/containers/BlockData.h>
@@ -73,14 +73,14 @@ TEST(VariableSizeObjAllocatorTest, CPURejectsInvalidBlockDataCapacities)
   ExpectInvalidCapacitiesRejected<copcore::BackendType::CPU, Block>();
 }
 
-TEST(VariableSizeObjAllocatorTest, CUDARejectsInvalidQueueCapacities)
+TEST(VariableSizeObjAllocatorTest, DeviceRejectsInvalidQueueCapacities)
 {
-  ExpectInvalidCapacitiesRejected<copcore::BackendType::CUDA, Queue>();
+  ExpectInvalidCapacitiesRejected<copcore::BackendType::Device, Queue>();
 }
 
-TEST(VariableSizeObjAllocatorTest, CUDARejectsInvalidBlockDataCapacities)
+TEST(VariableSizeObjAllocatorTest, DeviceRejectsInvalidBlockDataCapacities)
 {
-  ExpectInvalidCapacitiesRejected<copcore::BackendType::CUDA, Block>();
+  ExpectInvalidCapacitiesRejected<copcore::BackendType::Device, Block>();
 }
 
 TEST(VariableSizeObjAllocatorTest, CPUUnwindsPartialConstruction)
@@ -88,9 +88,9 @@ TEST(VariableSizeObjAllocatorTest, CPUUnwindsPartialConstruction)
   ExpectPartialConstructionUnwound<copcore::BackendType::CPU>();
 }
 
-TEST(VariableSizeObjAllocatorTest, CUDAUnwindsPartialConstruction)
+TEST(VariableSizeObjAllocatorTest, DeviceUnwindsPartialConstruction)
 {
-  ExpectPartialConstructionUnwound<copcore::BackendType::CUDA>();
+  ExpectPartialConstructionUnwound<copcore::BackendType::Device>();
 }
 
 } // namespace

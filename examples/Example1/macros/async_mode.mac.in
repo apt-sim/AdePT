@@ -21,7 +21,7 @@
 ## Total number of GPU track slots (not per thread)
 /adept/setMillionsOfTrackSlots 4
 /adept/setMillionsOfHitSlots 4
-/adept/setCUDAStackLimit 16384
+/adept/setDeviceStackLimit 16384
 
 # If true, particles are transported on the GPU across the whole geometry, GPU regions are ignored
 /adept/setTrackInAllRegions true

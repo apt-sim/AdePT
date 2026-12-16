@@ -133,7 +133,7 @@ for scenario in gamma_outside gamma_inside electron gamma_external_region; do
 /adept/setMillionsOfTrackSlots 1
 /adept/setMillionsOfHitSlots 1
 /adept/setCPUCapacityFactor 2.5
-/adept/setCUDAStackLimit 8192
+/adept/setDeviceStackLimit 8192
 /adept/FinishLastNParticlesOnCPU 0
 /adept/setTrackInAllRegions ${track_all}
 ${gpu_regions}

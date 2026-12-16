@@ -8,7 +8,7 @@
 /detector/filename @GDML@
 /adept/setMillionsOfTrackSlots 1
 /adept/setMillionsOfHitSlots 1
-/adept/setCUDAStackLimit 8192
+/adept/setDeviceStackLimit 8192
 
 /adept/setTrackInAllRegions false
 /adept/addGPURegion EcalRegion

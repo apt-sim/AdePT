@@ -115,8 +115,8 @@ AdePTTransport::AdePTTransport(const AdePTTransportConfig &configuration,
                                const adeptint::WDTHostPacked &wdtPacked, const std::vector<float> &uniformFieldValues)
     : fAdePTSeed{configuration.adeptSeed}, fNThread{ValidateNumThreads(configuration.numThreads)},
       fTrackCapacity{configuration.trackCapacity}, fStepCapacity{configuration.stepCapacity},
-      fDebugLevel{configuration.debugLevel}, fCUDAStackLimit{configuration.cudaStackLimit},
-      fCUDAHeapLimit{configuration.cudaHeapLimit}, fLastNParticlesOnCPU{configuration.lastNParticlesOnCPU},
+      fDebugLevel{configuration.debugLevel}, fDeviceStackLimit{configuration.deviceStackLimit},
+      fDeviceHeapLimit{configuration.deviceHeapLimit}, fLastNParticlesOnCPU{configuration.lastNParticlesOnCPU},
       fMaxWDTIter{configuration.maxWDTIter}, fAdePTG4HepEmState(std::move(adeptG4HepEmState)),
       fVolAuxData(std::move(auxData)), fEventStates(fNThread),
       fKernelOptions{NormalizeKernelOptions(configuration.kernelOptions)}, fBfieldFile{configuration.bfieldFile},
@@ -169,7 +169,7 @@ void AdePTTransport::AddTrack(int pdg, uint64_t trackId, uint64_t parentId, doub
 bool AdePTTransport::InitializeGeometry(const vecgeom::cxx::VPlacedVolume *world)
 {
   auto &deviceManager = vecgeom::DeviceManager::Instance();
-  adept::transport::detail::setDeviceLimits(fCUDAStackLimit, fCUDAHeapLimit);
+  adept::transport::detail::setDeviceLimits(fDeviceStackLimit, fDeviceHeapLimit);
 
   // One synchronize call puts the selected parts of the host model on the device
   vecgeom::DeviceSyncOptions options;

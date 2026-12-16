@@ -59,7 +59,6 @@ using SelectedSteppingAction = adept::SteppingAction::Action;
 #include <stdio.h>
 #include <vector>
 #include <numeric>
-// #include <cuda/std/numeric>
 #include <algorithm>
 #include <sstream>
 #include <stdexcept>
@@ -417,7 +416,7 @@ __global__ void InitSlotManagers(SlotManager *mgr, std::size_t N)
   }
 }
 
-// Free functions implementing the CUDA parts
+// Free functions implementing the device parts
 namespace adept::transport::detail {
 
 /**
@@ -433,11 +432,11 @@ namespace adept::transport::detail {
 void setDeviceLimits(int stackLimit = 0, int heapLimit = 0)
 {
   if (stackLimit > 0) {
-    std::cout << "CUDA Device stack limit: " << stackLimit << "\n";
+    std::cout << "Device stack limit: " << stackLimit << "\n";
     ADEPT_DEVICE_API_CALL(DeviceSetLimit(ADEPT_DEVICE_API_SYMBOL(LimitStackSize), stackLimit));
   }
   if (heapLimit > 0) {
-    std::cout << "CUDA Device heap limit: " << heapLimit << "\n";
+    std::cout << "Device heap limit: " << heapLimit << "\n";
     ADEPT_DEVICE_API_CALL(DeviceSetLimit(ADEPT_DEVICE_API_SYMBOL(LimitMallocHeapSize), heapLimit));
   }
 }
@@ -562,7 +561,7 @@ void FreeWDTOnDevice(adeptint::WDTDeviceBuffers &dev)
   ADEPT_DEVICE_API_CALL(MemcpyToSymbol(adept::transport::gWDTData, &zero, sizeof(zero)));
 }
 
-/// Allocate memory on device, as well as streams and cuda events to synchronise kernels.
+/// Allocate memory on device, as well as streams and device events to synchronise kernels.
 /// If successful, this will initialise the member fGPUState.
 /// If memory allocation fails, an exception is thrown. In this case, the caller has to
 /// try again after some wait time or with less transport slots.
@@ -597,7 +596,7 @@ std::unique_ptr<GPUstate, GPUstateDeleter> InitializeGPU(int trackCapacity, int 
           << " Occupied memory: " << (total - free) / 1024. / 1024 << " MB\n";
       throw std::invalid_argument{msg.str()};
     }
-    if (emplaceForAutoDelete) gpuState.allCudaPointers.push_back(devPtr);
+    if (emplaceForAutoDelete) gpuState.allDevicePointers.push_back(devPtr);
   };
 
 #ifdef ADEPT_USE_EXT_BFIELD
@@ -799,24 +798,24 @@ void TransportLoop(int trackCapacity, int stepCapacity, int numThreads, TrackBuf
   auto &gammas                   = gpuState.gammas;
   ParticleQueues &woodcockQueues = gpuState.woodcockQueues;
 
-  ADEPT_DEVICE_API_SYMBOL(Event_t) cudaEvent, cudaStatsEvent, cudaFinishOffEvent;
+  ADEPT_DEVICE_API_SYMBOL(Event_t) deviceEvent, deviceStatsEvent, deviceFinishOffEvent;
   ADEPT_DEVICE_API_SYMBOL(Stream_t) stepTransferStream, injectStream, statsStream;
-  ADEPT_DEVICE_API_CALL(EventCreateWithFlags(&cudaEvent, ADEPT_DEVICE_API_SYMBOL(EventDisableTiming)));
-  ADEPT_DEVICE_API_CALL(EventCreateWithFlags(&cudaStatsEvent, ADEPT_DEVICE_API_SYMBOL(EventDisableTiming)));
-  ADEPT_DEVICE_API_CALL(EventCreateWithFlags(&cudaFinishOffEvent, ADEPT_DEVICE_API_SYMBOL(EventDisableTiming)));
-  unique_ptr_cuda<ADEPT_DEVICE_API_SYMBOL(Event_t)> cudaEventCleanup{&cudaEvent};
-  unique_ptr_cuda<ADEPT_DEVICE_API_SYMBOL(Event_t)> cudaStatsEventCleanup{&cudaStatsEvent};
-  unique_ptr_cuda<ADEPT_DEVICE_API_SYMBOL(Event_t)> cudaFinishOffEventCleanup{&cudaFinishOffEvent};
+  ADEPT_DEVICE_API_CALL(EventCreateWithFlags(&deviceEvent, ADEPT_DEVICE_API_SYMBOL(EventDisableTiming)));
+  ADEPT_DEVICE_API_CALL(EventCreateWithFlags(&deviceStatsEvent, ADEPT_DEVICE_API_SYMBOL(EventDisableTiming)));
+  ADEPT_DEVICE_API_CALL(EventCreateWithFlags(&deviceFinishOffEvent, ADEPT_DEVICE_API_SYMBOL(EventDisableTiming)));
+  unique_ptr_device<ADEPT_DEVICE_API_SYMBOL(Event_t)> deviceEventCleanup{&deviceEvent};
+  unique_ptr_device<ADEPT_DEVICE_API_SYMBOL(Event_t)> deviceStatsEventCleanup{&deviceStatsEvent};
+  unique_ptr_device<ADEPT_DEVICE_API_SYMBOL(Event_t)> deviceFinishOffEventCleanup{&deviceFinishOffEvent};
   ADEPT_DEVICE_API_CALL(StreamCreate(&stepTransferStream));
   ADEPT_DEVICE_API_CALL(StreamCreate(&injectStream));
   ADEPT_DEVICE_API_CALL(StreamCreate(&statsStream));
-  unique_ptr_cuda<ADEPT_DEVICE_API_SYMBOL(Stream_t)> cudaStreamCleanup{&stepTransferStream};
-  unique_ptr_cuda<ADEPT_DEVICE_API_SYMBOL(Stream_t)> cudaInjectStreamCleanup{&injectStream};
-  unique_ptr_cuda<ADEPT_DEVICE_API_SYMBOL(Stream_t)> cudaStatsStreamCleanup{&statsStream};
-  auto waitForOtherStream = [&cudaEvent](ADEPT_DEVICE_API_SYMBOL(Stream_t) waitingStream,
-                                         ADEPT_DEVICE_API_SYMBOL(Stream_t) streamToWaitFor) {
-    ADEPT_DEVICE_API_CALL(EventRecord(cudaEvent, streamToWaitFor));
-    ADEPT_DEVICE_API_CALL(StreamWaitEvent(waitingStream, cudaEvent));
+  unique_ptr_device<ADEPT_DEVICE_API_SYMBOL(Stream_t)> stepTransferStreamCleanup{&stepTransferStream};
+  unique_ptr_device<ADEPT_DEVICE_API_SYMBOL(Stream_t)> injectStreamCleanup{&injectStream};
+  unique_ptr_device<ADEPT_DEVICE_API_SYMBOL(Stream_t)> statsStreamCleanup{&statsStream};
+  auto waitForOtherStream = [&deviceEvent](ADEPT_DEVICE_API_SYMBOL(Stream_t) waitingStream,
+                                           ADEPT_DEVICE_API_SYMBOL(Stream_t) streamToWaitFor) {
+    ADEPT_DEVICE_API_CALL(EventRecord(deviceEvent, streamToWaitFor));
+    ADEPT_DEVICE_API_CALL(StreamWaitEvent(waitingStream, deviceEvent));
   };
 
   std::unique_ptr<StepProcessingContext> stepProcessing{new StepProcessingContext{stepTransferStream}};
@@ -871,7 +870,7 @@ void TransportLoop(int trackCapacity, int stepCapacity, int numThreads, TrackBuf
     // case, one Geant4 worker has entered FreeGPU() and flipped runTransport.
     // The outer while-condition is only re-checked at the next iteration
     // boundary, so we must exit explicitly before this current iteration
-    // touches the CUDA stream again during teardown.
+    // touches the device stream again during teardown.
     if (!gpuState.runTransport) break;
 
     if (debugLevel > 2) {
@@ -956,7 +955,7 @@ void TransportLoop(int trackCapacity, int stepCapacity, int numThreads, TrackBuf
                                             nInject * sizeof(adeptint::TrackData),
                                             ADEPT_DEVICE_API_SYMBOL(MemcpyHostToDevice), injectStream));
           // Mark end of copy operation:
-          ADEPT_DEVICE_API_CALL(EventRecord(cudaEvent, injectStream));
+          ADEPT_DEVICE_API_CALL(EventRecord(deviceEvent, injectStream));
 
           // Init AdePT tracks using the track buffer
           constexpr auto injectThreads = 128u;
@@ -969,7 +968,7 @@ void TransportLoop(int trackCapacity, int stepCapacity, int numThreads, TrackBuf
               &gpuState.injectState));
 
           // Ensure that copy operation completed before releasing lock on to-device buffer
-          ADEPT_DEVICE_API_CALL(EventSynchronize(cudaEvent));
+          ADEPT_DEVICE_API_CALL(EventSynchronize(deviceEvent));
         } else {
           // No tracks in to-device buffer, can immediately mark the Injection as completed
           AdvanceEventStates(EventState::G4RequestsFlush, EventState::InjectionCompleted, eventStates);
@@ -1016,16 +1015,16 @@ void TransportLoop(int trackCapacity, int stepCapacity, int numThreads, TrackBuf
       ADEPT_DEVICE_API_CALL(MemcpyAsync(gpuState.allowFinishOffEvent_dev, gpuState.allowFinishOffEvent.data(),
                                         sizeof(unsigned short) * numThreads,
                                         ADEPT_DEVICE_API_SYMBOL(MemcpyHostToDevice), statsStream));
-      ADEPT_DEVICE_API_CALL(EventRecord(cudaFinishOffEvent, statsStream));
+      ADEPT_DEVICE_API_CALL(EventRecord(deviceFinishOffEvent, statsStream));
       for (auto stream : {electrons.stream, positrons.stream, gammas.stream}) {
-        ADEPT_DEVICE_API_CALL(StreamWaitEvent(stream, cudaFinishOffEvent));
+        ADEPT_DEVICE_API_CALL(StreamWaitEvent(stream, deviceFinishOffEvent));
       }
 #ifdef ADEPT_USE_SPLIT_KERNELS
       for (auto stream : {electrons.auxiliaryStream, positrons.auxiliaryStream, gammas.auxiliaryStream}) {
-        ADEPT_DEVICE_API_CALL(StreamWaitEvent(stream, cudaFinishOffEvent));
+        ADEPT_DEVICE_API_CALL(StreamWaitEvent(stream, deviceFinishOffEvent));
       }
 #else
-      if (hasWDTRegions) ADEPT_DEVICE_API_CALL(StreamWaitEvent(gammas.auxiliaryStream, cudaFinishOffEvent));
+      if (hasWDTRegions) ADEPT_DEVICE_API_CALL(StreamWaitEvent(gammas.auxiliaryStream, deviceFinishOffEvent));
 #endif
 
       // *** ELECTRONS ***
@@ -1242,7 +1241,7 @@ void TransportLoop(int trackCapacity, int stepCapacity, int numThreads, TrackBuf
         ADEPT_DEVICE_API_CALL(MemcpyAsync(gpuState.perEventInFlight, gpuState.perEventInFlight_dev,
                                           sizeof(unsigned int) * numThreads,
                                           ADEPT_DEVICE_API_SYMBOL(MemcpyDeviceToHost), statsStream));
-        ADEPT_DEVICE_API_CALL(EventRecord(cudaStatsEvent, statsStream));
+        ADEPT_DEVICE_API_CALL(EventRecord(deviceStatsEvent, statsStream));
       }
 
       // -------------------------
@@ -1275,17 +1274,17 @@ void TransportLoop(int trackCapacity, int stepCapacity, int numThreads, TrackBuf
       }
 
       // *** Synchronise all but transfer stream with the end of this iteration ***
-      ADEPT_DEVICE_API_CALL(EventRecord(cudaEvent, gpuState.stream));
+      ADEPT_DEVICE_API_CALL(EventRecord(deviceEvent, gpuState.stream));
       for (auto stream : {electrons.stream, positrons.stream, gammas.stream, statsStream}) {
-        ADEPT_DEVICE_API_CALL(StreamWaitEvent(stream, cudaEvent));
+        ADEPT_DEVICE_API_CALL(StreamWaitEvent(stream, deviceEvent));
       }
 #ifdef ADEPT_USE_SPLIT_KERNELS
       for (auto stream : {electrons.auxiliaryStream, positrons.auxiliaryStream, gammas.auxiliaryStream}) {
-        ADEPT_DEVICE_API_CALL(StreamWaitEvent(stream, cudaEvent));
+        ADEPT_DEVICE_API_CALL(StreamWaitEvent(stream, deviceEvent));
       }
 #else
       if (hasWDTRegions) {
-        ADEPT_DEVICE_API_CALL(StreamWaitEvent(gammas.auxiliaryStream, cudaEvent));
+        ADEPT_DEVICE_API_CALL(StreamWaitEvent(gammas.auxiliaryStream, deviceEvent));
       }
 #endif
       // ------------------------------------------
@@ -1297,13 +1296,13 @@ void TransportLoop(int trackCapacity, int stepCapacity, int numThreads, TrackBuf
         inFlight = 0;
         // Synchronize with stats count before taking decisions
         ADEPT_DEVICE_API_SYMBOL(Error_t) result;
-        while ((result = ADEPT_DEVICE_API_SYMBOL(EventQuery(cudaStatsEvent))) ==
+        while ((result = ADEPT_DEVICE_API_SYMBOL(EventQuery(deviceStatsEvent))) ==
                ADEPT_DEVICE_API_SYMBOL(ErrorNotReady)) {
-          // Cuda uses a busy wait. This reduces CPU consumption by 50%:
+          // The device runtime uses a busy wait. This reduces CPU consumption by 50%:
           using namespace std::chrono_literals;
           std::this_thread::sleep_for(50us);
         }
-        ADEPT_ERROR_CHECK(result, ADEPT_DEVICE_API_SYMBOL(EventQuery(cudaStatsEvent)));
+        ADEPT_ERROR_CHECK(result, ADEPT_DEVICE_API_SYMBOL(EventQuery(deviceStatsEvent)));
 
         for (int i = 0; i < GPUQueueIndex::NumSpecies; i++) {
           inFlight += gpuState.stats->inFlight[i];

@@ -27,6 +27,23 @@ private:
 };
 } // namespace
 
+// The commands named after CUDA are deprecated aliases and set the same values as the backend-neutral ones.
+TEST(AdePTConfiguration, DeprecatedCUDALimitCommandsSetDeviceLimits)
+{
+  AdePTConfiguration configuration;
+  auto *uiManager = G4UImanager::GetUIpointer();
+
+  EXPECT_EQ(uiManager->ApplyCommand("/adept/setDeviceStackLimit 4096"), 0);
+  EXPECT_EQ(uiManager->ApplyCommand("/adept/setDeviceHeapLimit 1024"), 0);
+  EXPECT_EQ(configuration.GetDeviceStackLimit(), 4096);
+  EXPECT_EQ(configuration.GetDeviceHeapLimit(), 1024);
+
+  EXPECT_EQ(uiManager->ApplyCommand("/adept/setCUDAStackLimit 8192"), 0);
+  EXPECT_EQ(uiManager->ApplyCommand("/adept/setCUDAHeapLimit 2048"), 0);
+  EXPECT_EQ(configuration.GetDeviceStackLimit(), 8192);
+  EXPECT_EQ(configuration.GetDeviceHeapLimit(), 2048);
+}
+
 TEST(AdePTConfiguration, RejectsChangesAfterInitializationStarts)
 {
   AdePTConfiguration configuration;
