@@ -53,4 +53,4 @@ At the end of each run, each worker thread prints its counts and its verdict:
 
 A job passes if no thread prints `FAILED` and at least one prints `PASSED`. The
 `example1-handoff` test (label `validation`) runs the CMS 2018 geometry with
-only `EcalRegion` on the GPU, 2 threads, and checks this.
+only `EcalRegion` on the GPU, 2 threads and a 3.8 T field, and checks this.

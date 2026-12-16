@@ -44,8 +44,9 @@ Unsupported field commands fail immediately and stop macro execution. This also
 applies to a zero uniform-field vector in an external-field build and to a uniform
 field supplied alongside a covfie file. For an external field, supply the same map
 to both file commands. With no field commands, the default is no field.
-The uniform-field `example1-handoff` test is registered only with
-`ADEPT_USE_EXT_BFIELD=OFF`.
+The `example1-handoff` test uses a uniform 3.8 T field, given as a constant
+covfie map in external-field builds. The regression macro generator writes no
+field command for a zero field.
 
 ## Integration Test Macros
 

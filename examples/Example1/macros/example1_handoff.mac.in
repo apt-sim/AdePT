@@ -15,7 +15,7 @@
 /adept/validateHandoff true
 
 ## A field makes the charged tracks leave the GPU region at all angles, including grazing ones
-/detector/setField 0 0 3.8 tesla
+@HANDOFF_FIELD_SETUP@
 /run/setCut 0.7 mm
 /run/initialize
 

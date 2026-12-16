@@ -64,6 +64,24 @@ configure_file("macros/example1.mac.in" "${PROJECT_BINARY_DIR}/example1.mac")
 configure_file("macros/example1_ttbar.mac.in" "${PROJECT_BINARY_DIR}/example1_ttbar.mac")
 configure_file("macros/example1_ttbar_LHCb.mac.in" "${PROJECT_BINARY_DIR}/example1_ttbar_LHCb.mac")
 configure_file("macros/example1_ttbar_noadept.mac.in" "${PROJECT_BINARY_DIR}/example1_ttbar_noadept.mac")
+
+# The handoff test needs a field: 3.8 T, uniform or, with ADEPT_USE_EXT_BFIELD, a constant covfie map. The map generator
+# comes with the regression tests.
+set(HANDOFF_FIELD_SETUP "")
+if(NOT ADEPT_USE_EXT_BFIELD)
+  set(HANDOFF_FIELD_SETUP "/detector/setField 0 0 3.8 tesla")
+elseif(TARGET generate_constant_covfie_field)
+  set(HANDOFF_FIELD_FILE "${PROJECT_BINARY_DIR}/constant_3.8T_bfield.cvf")
+  add_custom_command(
+    OUTPUT "${HANDOFF_FIELD_FILE}"
+    COMMAND generate_constant_covfie_field "${HANDOFF_FIELD_FILE}" 0 0 3.8
+    DEPENDS generate_constant_covfie_field
+    VERBATIM
+  )
+  add_custom_target(example1_handoff_bfield_file DEPENDS "${HANDOFF_FIELD_FILE}")
+  add_dependencies(example1 example1_handoff_bfield_file)
+  set(HANDOFF_FIELD_SETUP "/detector/setCovfieBfieldFile ${HANDOFF_FIELD_FILE}\n/adept/setCovfieBfieldFile ${HANDOFF_FIELD_FILE}")
+endif()
 configure_file("macros/example1_handoff.mac.in" "${PROJECT_BINARY_DIR}/example1_handoff.mac")
 
 # Tests
@@ -72,9 +90,8 @@ add_test(NAME example1-g4vg
   COMMAND $<TARGET_FILE:example1> -m ${PROJECT_BINARY_DIR}/example1.mac
 )
 
-# Handoff validation (/adept/validateHandoff) with only EcalRegion on the GPU. Its macro sets a uniform field, which
-# ADEPT_USE_EXT_BFIELD builds do not support.
-if(NOT ADEPT_USE_EXT_BFIELD)
+# Handoff validation (/adept/validateHandoff) with only EcalRegion on the GPU, in a 3.8 T field.
+if(HANDOFF_FIELD_SETUP)
   add_test(NAME example1-handoff
     COMMAND ${CMAKE_COMMAND} -DEXAMPLE1=$<TARGET_FILE:example1> -DMACRO=${PROJECT_BINARY_DIR}/example1_handoff.mac
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunHandoffTest.cmake
