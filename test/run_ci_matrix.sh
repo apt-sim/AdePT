@@ -75,7 +75,8 @@ Options:
 Suite behavior:
   drift (default): builds PR + master for each config and runs physics_drift_* tests
   drift-smoke    : builds only this checkout and runs physics_drift_* once, without comparison
-                   (surface builds only and runs the B-field unit tests)
+                   (surface builds only and runs the B-field unit tests;
+                   mono with --build-type Debug also builds and runs all unit tests)
   ci              : runs Jenkins-like selection for each config (can take much longer)
 
 drift and drift-smoke build integrationTest, plus any gtest executable already present in the
@@ -481,6 +482,16 @@ run_bfield_unit_tests() {
     -R '^(UniformMagneticField|OffsetMagneticField|MagneticFieldEquation|FieldPropagatorRungeKutta|RkIntegrationDriver|SafetyCache|FieldPropagatorRungeKuttaNavigation)\.' -j1
 }
 
+run_debug_unit_tests() {
+  local build_dir=$1
+
+  log "Building all targets for the Debug unit tests in ${build_dir}"
+  cmake --build "${build_dir}" --target all -j"${JOBS}"
+
+  log "Running Debug unit tests in ${build_dir}"
+  run_ctest --test-dir "${build_dir}" --output-on-failure -L unit -j1
+}
+
 run_ci_subset_tests() {
   local cfg=$1
   local build_dir=$2
@@ -553,6 +564,10 @@ for cfg in "${CONFIGS[@]}"; do
         # suite, so run the B-field unit coverage (including the anchored
         # float-integration regression tests) here as well.
         run_bfield_unit_tests "${pr_build_dir}"
+      elif [[ "${cfg}" == "mono" && "${BUILD_TYPE}" == "Debug" ]]; then
+        # Assertions and other debug-only checks are compiled out of the
+        # Release builds that run the unit tests elsewhere in the CI.
+        run_debug_unit_tests "${pr_build_dir}"
       fi
     fi
   else

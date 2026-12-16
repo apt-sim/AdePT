@@ -41,7 +41,8 @@ Runs the nightly CI selection on the self-hosted runner:
   1. build ${BUILD_TYPE} matrix for mono/split
   2. run unit tests on mono
   3. run validation tests on mono and split
-  4. run one-sided physics_drift smoke tests for Debug mono/split and mixed precision, plus surface compile/B-field checks
+  4. run one-sided physics_drift smoke tests for Debug mono/split and mixed precision, unit tests on Debug mono,
+     plus surface compile/B-field checks
 
 Options:
   --build-root <path>        Build root (default: ${DEFAULT_BUILD_ROOT})
@@ -238,7 +239,7 @@ if "${MATRIX_RUNNER}" "${matrix_args[@]}"; then
   RELEASE_CI_STATUS=0
 fi
 
-log "Running Debug physics_drift smoke suite"
+log "Running Debug physics_drift smoke suite and Debug unit tests"
 if "${MATRIX_RUNNER}" "${debug_drift_smoke_args[@]}"; then
   DEBUG_DRIFT_SMOKE_STATUS=0
 fi

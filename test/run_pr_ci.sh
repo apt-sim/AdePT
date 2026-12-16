@@ -48,7 +48,8 @@ Runs the AdePT PR CI flow on a self-hosted runner:
   3. always run unit tests on mono
   4. run validation on mono + split when drift differs from master (without the tests labelled extended),
      or all validation tests when requested
-  5. optionally build/run Debug and mixed precision drift smoke checks, plus surface compile/B-field checks
+  5. optionally build/run Debug and mixed precision drift smoke checks, unit tests on Debug mono,
+     plus surface compile/B-field checks
 
 Options:
   --build-root <path>        Build/cache root (default: ${DEFAULT_BUILD_ROOT})
@@ -62,7 +63,8 @@ Options:
   --force-rebuild            Force clean rebuilds in the matrix runner
   --refresh-master           Refresh cached master worktree/builds
   --always-run-validation    Run validation even when drift matches master
-  --run-drift-smoke          Also build/run Debug and mixed precision drift smoke, plus surface compile/B-field checks
+  --run-drift-smoke          Also build/run Debug and mixed precision drift smoke, Debug mono unit tests,
+                             plus surface compile/B-field checks
   --run-debug-drift          Compatibility alias for --run-drift-smoke
   -h, --help                 Show this help
 EOF
@@ -272,7 +274,7 @@ if [[ "${RUN_DRIFT_SMOKE}" -eq 1 ]]; then
     debug_matrix_common_args+=(--force-rebuild)
   fi
 
-  log "Running Debug drift smoke matrix for mono/split"
+  log "Running Debug drift smoke matrix for mono/split and Debug unit tests for mono"
   log "Debug drift build root: ${DEBUG_DRIFT_BUILD_ROOT}"
   for cfg in mono split; do
     log "Debug drift smoke phase for config: ${cfg}"
