@@ -336,6 +336,7 @@ struct ScriptedNavigator {
   static constexpr int kMaxScriptedCalls                                    = 256;
   inline static std::array<NavigationResponse, kMaxScriptedCalls> responses = {};
   inline static std::array<double, kMaxScriptedCalls> requestedSteps        = {};
+  inline static std::array<bool, kMaxScriptedCalls> startOnBoundary         = {};
   inline static int responseCount                                           = 0;
   inline static int stepCalls                                               = 0;
 
@@ -344,6 +345,7 @@ struct ScriptedNavigator {
     responseCount = 0;
     stepCalls     = 0;
     requestedSteps.fill(0.0);
+    startOnBoundary.fill(false);
     for (const NavigationResponse &response : script) {
       responses[responseCount++] = response;
     }
@@ -359,7 +361,10 @@ struct ScriptedNavigator {
                                          vecgeom::NavigationState &nextState)
   {
     const int responseIndex = (stepCalls < responseCount) ? stepCalls : responseCount - 1;
-    if (stepCalls < kMaxScriptedCalls) requestedSteps[stepCalls] = step;
+    if (stepCalls < kMaxScriptedCalls) {
+      requestedSteps[stepCalls]  = step;
+      startOnBoundary[stepCalls] = currentState.IsOnBoundary();
+    }
     ++stepCalls;
     const NavigationResponse &response = responses[responseIndex];
     currentState.CopyTo(&nextState);
@@ -616,6 +621,37 @@ TEST(FieldPropagatorRungeKuttaNavigation, StopsAtNavigatorBoundaryAlongChord)
   EXPECT_EQ(BoundaryNavigator::stepCalls, 1);
   ExpectVectorNear(position, vecgeom::Vector3D<double>{3.0, 2.0, 3.0}, 0.0);
   ExpectVectorNear(direction, vecgeom::Vector3D<double>{1.0, 0.0, 0.0}, 0.0);
+}
+
+// Only the first chord of a step that starts on a boundary starts on that boundary. Navigating a later chord with the
+// boundary flag makes the navigator push its start by kBoundaryPush, across a surface closer than that, and the
+// crossing then comes back at 0 with the track still inside the volume it leaves.
+TEST(FieldPropagatorRungeKuttaNavigation, NavigatesChordsAfterTheFirstOffBoundary)
+{
+  using Propagator = fieldPropagatorRungeKutta<DummyField, StraightLinePropagatorDriver, double, ScriptedNavigator>;
+
+  vecgeom::Vector3D<double> position{0.0, 0.0, 0.0};
+  vecgeom::Vector3D<double> direction{0.0, 0.0, 1.0};
+  const vecgeom::NavigationState currentState = MakeState(kParentNavIndex, true);
+  vecgeom::NavigationState nextState;
+  long hitSurfaceIndex = -1;
+  bool propagated      = false;
+  int itersDone        = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(position, 0.0);
+
+  ScriptedNavigator::Reset({{-1.0, kParentNavIndex, false}});
+
+  const double moved = Propagator::ComputeStepAndNextVolume(
+      DummyField{}, 10.0, 1.0, 1, 4.0, SafeLengthForArc(1.0), position, direction, currentState, nextState,
+      hitSurfaceIndex, propagated, safetyCache, 10, itersDone, 0, false);
+
+  EXPECT_DOUBLE_EQ(moved, 4.0);
+  EXPECT_TRUE(propagated);
+  ASSERT_GE(ScriptedNavigator::stepCalls, 2);
+  EXPECT_TRUE(ScriptedNavigator::startOnBoundary[0]);
+  for (int i = 1; i < ScriptedNavigator::stepCalls; ++i)
+    EXPECT_FALSE(ScriptedNavigator::startOnBoundary[i]) << "chord " << i;
 }
 
 // A navigation result one ULP short of the chord without a boundary completes the chord. Far from the origin the chord
