@@ -24,7 +24,7 @@ namespace copcore {
 template <class T, BackendType backend>
 class VariableSizeObjAllocator {};
 
-#ifdef COPCORE_CUDA_COMPILER
+#ifdef ADEPT_DEVICE_SOURCE
 
 /** @brief Partial variable-size allocator specialization for the CUDA backend */
 template <class T>

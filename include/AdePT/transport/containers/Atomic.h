@@ -12,7 +12,7 @@
 #include <AdePT/transport/support/Global.h>
 #include <cassert>
 
-#ifndef COPCORE_DEVICE_COMPILATION
+#ifndef ADEPT_DEVICE_COMPILE
 #include <atomic>
 #endif
 
@@ -26,7 +26,7 @@ namespace adept {
 template <typename Type>
 struct AtomicBase_t {
 
-#ifndef COPCORE_DEVICE_COMPILATION
+#ifndef ADEPT_DEVICE_COMPILE
   /// Standard library atomic behaviour.
   using AtomicType_t = std::atomic<Type>;
 #else
@@ -59,7 +59,7 @@ struct AtomicBase_t {
   }
 
   /// Implementation-dependent
-#ifndef COPCORE_DEVICE_COMPILATION
+#ifndef ADEPT_DEVICE_COMPILE
 
   /** @brief Atomically replaces the current value with desired. */
   void store(Type desired) { fData.store(desired); }
@@ -149,7 +149,7 @@ template <typename Type>
 struct Atomic_t<Type, typename std::enable_if<std::is_integral<Type>::value>::type> : public AtomicBase_t<Type> {
   using AtomicBase_t<Type>::fData;
 
-#ifndef COPCORE_DEVICE_COMPILATION
+#ifndef ADEPT_DEVICE_COMPILE
   /// Standard library atomic operations for integral types
 
   /** @brief Atomically assigns the desired value to the atomic variable. */
@@ -205,7 +205,7 @@ struct Atomic_t<Type, typename std::enable_if<!std::is_integral<Type>::value>::t
   using Base_t = AtomicBase_t<Type>;
   using Base_t::fData;
 
-#ifndef COPCORE_DEVICE_COMPILATION
+#ifndef ADEPT_DEVICE_COMPILE
 
   /** @brief Atomically assigns the desired value to the atomic variable. */
   Type operator=(Type desired) { return fData.operator=(desired); }
