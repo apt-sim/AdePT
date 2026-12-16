@@ -203,6 +203,10 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   Real_t firstChordHint        = 0.;    ///< step hint that reproduces the integration of that chord
   int chordRetries             = 0;     ///< chord-distance retries in a row from the same start
 
+  // State of the chord start: on a boundary only until the track moves, as the navigator pushes off a boundary start.
+  vecgeom::NavigationState chordStartState;
+  current_state.CopyTo(&chordStartState);
+
   // Prepare next_state in case we skip navigation inside the safety sphere.
   current_state.CopyTo(&next_state);
   next_state.SetBoundaryState(false);
@@ -329,10 +333,10 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
 #endif
 
 #ifdef ADEPT_USE_SURF
-      move =
-          Navigator_t::ComputeStepAndNextVolume(position, chordDir, chordLen, current_state, next_state, hitsurf_index);
+      move = Navigator_t::ComputeStepAndNextVolume(position, chordDir, chordLen, chordStartState, next_state,
+                                                   hitsurf_index);
 #else
-      move = Navigator_t::ComputeStepAndNextVolume(position, chordDir, chordLen, current_state, next_state);
+      move = Navigator_t::ComputeStepAndNextVolume(position, chordDir, chordLen, chordStartState, next_state);
 #endif
     }
 
@@ -353,6 +357,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
 
       direction = endDirection;
       move      = arcAdvanced; // curvedStep
+      chordStartState.SetBoundaryState(false);
 #if ADEPT_DEBUG_TRACK > 0
       if (verbose) printf("| full chord advance %g ", arcAdvanced);
 #endif
