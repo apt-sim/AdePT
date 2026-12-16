@@ -39,7 +39,7 @@ struct BufferHandle {
   unsigned int *hostStepCount;
   enum class HostState { ReadyToBeFilled, AwaitingDeviceTransfer, TransferFromDevice, TransferFromDeviceFinished };
 
-  // the hostState is changed by the StepProcessingThread but also by the cudaHostFunction launch, so it must be atomic
+  // the hostState is changed by the StepProcessingThread but also by the LaunchHostFunc callback, so it must be atomic
   std::atomic<HostState> hostState;
   // offset in the buffer at the time of the copy (maybe redundant now?)
   unsigned int offsetAtCopy = 0;
@@ -87,10 +87,10 @@ struct GPUStepBatch {
 };
 
 class GPUStepTransferManager {
-  unique_ptr_cuda<GPUStep> fGPUStepBuffer_dev;
-  unique_ptr_cuda<GPUStep, PinnedHostDeleter<GPUStep>> fGPUStepBuffer_host;
-  unique_ptr_cuda<unsigned int> fGPUStepBufferCount_dev;
-  unique_ptr_cuda<unsigned int, CudaHostDeleter<unsigned int>> fGPUStepBufferCount_host;
+  unique_ptr_device<GPUStep> fGPUStepBuffer_dev;
+  unique_ptr_device<GPUStep, PinnedHostDeleter<GPUStep>> fGPUStepBuffer_host;
+  unique_ptr_device<unsigned int> fGPUStepBufferCount_dev;
+  unique_ptr_device<unsigned int, MallocHostDeleter<unsigned int>> fGPUStepBufferCount_host;
 
   BufferHandle fBuffer;
 
@@ -107,7 +107,7 @@ class GPUStepTransferManager {
   double fCPUCopyFraction;
   unsigned short fActiveBuffer = 0;
   ADEPT_DEVICE_API_SYMBOL(Event_t)
-  fSwapDoneEvent; // cuda event to synchronize the swapping of the device buffers with the transport
+  fSwapDoneEvent; // device event to synchronize the swapping of the device buffers with the transport
 
   // StepQueue with one lock per queue
   std::vector<std::deque<GPUStepBatch>> fStepQueues;
@@ -265,7 +265,7 @@ public:
     ADEPT_DEVICE_API_CALL(Memcpy(fDeviceStepBuffer_deviceAddress, &fBuffer.stepBufferViews,
                                  sizeof(DeviceStepBufferView), ADEPT_DEVICE_API_SYMBOL(MemcpyHostToDevice)));
 
-    // create cuda event needed to tell the transport that the swap of the device buffers is executed
+    // create device event needed to tell the transport that the swap of the device buffers is executed
     ADEPT_DEVICE_API_CALL(EventCreateWithFlags(&fSwapDoneEvent, ADEPT_DEVICE_API_SYMBOL(EventDisableTiming)));
   }
 
@@ -273,7 +273,7 @@ public:
 
   unsigned int StepCapacity() const { return fStepCapacity; }
 
-  void SwapDeviceBuffers(ADEPT_DEVICE_API_SYMBOL(Stream_t) cudaStream)
+  void SwapDeviceBuffers(ADEPT_DEVICE_API_SYMBOL(Stream_t) stream)
   {
 
 #ifdef DEBUG
@@ -287,10 +287,9 @@ public:
     // Get new StepBufferCounts from device:
     ADEPT_DEVICE_API_CALL(MemcpyAsync(fBuffer.hostStepCount, fBuffer.stepBufferViews[fActiveBuffer].fSlotCounter,
                                       sizeof(unsigned int) * fBuffer.stepBufferViews[fActiveBuffer].fNThreads,
-                                      ADEPT_DEVICE_API_SYMBOL(MemcpyDefault), cudaStream));
+                                      ADEPT_DEVICE_API_SYMBOL(MemcpyDefault), stream));
     ADEPT_DEVICE_API_CALL(MemsetAsync(fBuffer.stepBufferViews[fActiveBuffer].fSlotCounter, 0,
-                                      sizeof(unsigned int) * fBuffer.stepBufferViews[fActiveBuffer].fNThreads,
-                                      cudaStream));
+                                      sizeof(unsigned int) * fBuffer.stepBufferViews[fActiveBuffer].fNThreads, stream));
 
     // Execute the swap:
     auto prevActiveDeviceBuffer = fActiveBuffer;
@@ -305,10 +304,8 @@ public:
         fGPUStepBufferCount_dev.get() + fActiveBuffer * fBuffer.stepBufferViews[fActiveBuffer].fNThreads;
 
     ADEPT_DEVICE_API_CALL(MemcpyAsync(fDeviceStepBuffer_deviceAddress, &fBuffer.stepBufferViews[fActiveBuffer],
-                                      sizeof(DeviceStepBufferView), ADEPT_DEVICE_API_SYMBOL(MemcpyDefault),
-                                      cudaStream));
-    ADEPT_DEVICE_API_CALL(
-        EventRecord(fSwapDoneEvent, cudaStream)); // record event that the transport kernels must wait for
+                                      sizeof(DeviceStepBufferView), ADEPT_DEVICE_API_SYMBOL(MemcpyDefault), stream));
+    ADEPT_DEVICE_API_CALL(EventRecord(fSwapDoneEvent, stream)); // record event that the transport kernels must wait for
 
     // Need to set the hostState to awaiting device. This prevents the next swap until the steps in the host buffer are
     // sent to the StepQueue.
@@ -320,7 +317,7 @@ public:
     // However, the prevActiveDeviceBuffer state can only be advanced when the transfer is finished,
     // otherwise the TransferStepsToHost may call the transfer before the correct hostStepCount has arrived
     ADEPT_DEVICE_API_CALL(LaunchHostFunc(
-        cudaStream,
+        stream,
         [](void *arg) {
           static_cast<std::atomic<DeviceState> *>(arg)->store(DeviceState::NeedTransferToHost,
                                                               std::memory_order_release);
@@ -333,7 +330,7 @@ public:
 
     bool haveNewSteps = false;
 
-    // here we need to do atomic checks on the hostState, as it is modified from the cudaLaunchHostFunc
+    // here we need to do atomic checks on the hostState, as it is modified from the LaunchHostFunc callback
     while (fBuffer.hostState.load(std::memory_order_acquire) == BufferHandle::HostState::TransferFromDevice ||
            fBuffer.hostState.load(std::memory_order_acquire) == BufferHandle::HostState::TransferFromDeviceFinished) {
 
@@ -409,7 +406,7 @@ public:
   }
 
   /// Copy the current contents of the GPU step buffer to host.
-  void TransferStepsToHost(ADEPT_DEVICE_API_SYMBOL(Stream_t) cudaStreamForStepCopy)
+  void TransferStepsToHost(ADEPT_DEVICE_API_SYMBOL(Stream_t) streamForStepCopy)
   {
 
     while (std::any_of(fDeviceState.begin(), fDeviceState.end(),
@@ -452,7 +449,7 @@ public:
           ADEPT_DEVICE_API_CALL(MemcpyAsync(fBuffer.hostBuffer + fBuffer.offsetAtCopy + offset,
                                             bufferBegin + i * fBuffer.stepBufferViews[prevActiveDeviceBuffer].fNSlot,
                                             sizeof(GPUStep) * fBuffer.hostStepCount[i],
-                                            ADEPT_DEVICE_API_SYMBOL(MemcpyDefault), cudaStreamForStepCopy));
+                                            ADEPT_DEVICE_API_SYMBOL(MemcpyDefault), streamForStepCopy));
           offset += fBuffer.hostStepCount[i];
         }
       }
@@ -460,14 +457,14 @@ public:
       // Launch the host function to set the states correctly
 
       ADEPT_DEVICE_API_CALL(LaunchHostFunc(
-          cudaStreamForStepCopy,
+          streamForStepCopy,
           [](void *arg) {
             static_cast<std::atomic<DeviceState> *>(arg)->store(DeviceState::Free, std::memory_order_release);
           },
           &fDeviceState[prevActiveDeviceBuffer]));
 
       ADEPT_DEVICE_API_CALL(LaunchHostFunc(
-          cudaStreamForStepCopy,
+          streamForStepCopy,
           [](void *arg) {
             static_cast<BufferHandle *>(arg)->hostState.store(BufferHandle::HostState::TransferFromDeviceFinished,
                                                               std::memory_order_release);

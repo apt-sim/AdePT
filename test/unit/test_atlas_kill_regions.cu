@@ -3,8 +3,9 @@
 
 #include <AdePT/transport/kernels/AdePTSteppingAction.cuh>
 #include <AdePT/transport/support/SystemOfUnits.h>
-#include <cuda_runtime.h>
 #include <gtest/gtest.h>
+
+#include "DeviceVisibleMemory.hh"
 
 #include <array>
 #include <algorithm>
@@ -77,11 +78,12 @@ TEST(ATLASKillRegions, FollowAthenaKillOnlyFastSimulationModels)
 
   KillCase *deviceCases = nullptr;
   KillResult *results   = nullptr;
-  ASSERT_EQ(cudaMallocManaged(&deviceCases, sizeof(cases)), cudaSuccess);
-  ASSERT_EQ(cudaMallocManaged(&results, cases.size() * sizeof(KillResult)), cudaSuccess);
+  ASSERT_EQ(adept_test::MallocDeviceVisible(&deviceCases, sizeof(cases)), ADEPT_DEVICE_API_SYMBOL(Success));
+  ASSERT_EQ(adept_test::MallocDeviceVisible(&results, cases.size() * sizeof(KillResult)),
+            ADEPT_DEVICE_API_SYMBOL(Success));
   std::copy(cases.begin(), cases.end(), deviceCases);
   ApplyFastSimulationKills<<<1, 32>>>(deviceCases, results, cases.size(), params);
-  ASSERT_EQ(cudaDeviceSynchronize(), cudaSuccess);
+  ASSERT_EQ(ADEPT_DEVICE_API_SYMBOL(DeviceSynchronize)(), ADEPT_DEVICE_API_SYMBOL(Success));
   for (std::size_t i = 0; i < cases.size(); ++i) {
     EXPECT_EQ(results[i].alive, cases[i].expectedAlive) << "case " << i;
     EXPECT_EQ(results[i].eKin, cases[i].expectedAlive ? cases[i].eKin : 0.) << "case " << i;
@@ -99,11 +101,11 @@ TEST(ATLASKillRegions, FollowAthenaKillOnlyFastSimulationModels)
   }};
   std::copy(lowEnergyCases.begin(), lowEnergyCases.end(), deviceCases);
   ApplyFastSimulationKills<<<1, 32>>>(deviceCases, results, lowEnergyCases.size(), lowEnergyParams);
-  ASSERT_EQ(cudaDeviceSynchronize(), cudaSuccess);
+  ASSERT_EQ(ADEPT_DEVICE_API_SYMBOL(DeviceSynchronize)(), ADEPT_DEVICE_API_SYMBOL(Success));
   for (std::size_t i = 0; i < lowEnergyCases.size(); ++i) {
     EXPECT_EQ(results[i].alive, lowEnergyCases[i].expectedAlive) << "LowEnergy case " << i;
   }
 
-  EXPECT_EQ(cudaFree(results), cudaSuccess);
-  EXPECT_EQ(cudaFree(deviceCases), cudaSuccess);
+  EXPECT_EQ(ADEPT_DEVICE_API_SYMBOL(Free)(results), ADEPT_DEVICE_API_SYMBOL(Success));
+  EXPECT_EQ(ADEPT_DEVICE_API_SYMBOL(Free)(deviceCases), ADEPT_DEVICE_API_SYMBOL(Success));
 }

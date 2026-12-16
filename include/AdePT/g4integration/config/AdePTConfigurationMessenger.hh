@@ -34,8 +34,10 @@ private:
   AdePTConfiguration *fAdePTConfiguration;
 
   std::unique_ptr<G4UIdirectory> fDir;
-  std::unique_ptr<G4UIcmdWithAnInteger> fSetCUDAStackLimitCmd;
-  std::unique_ptr<G4UIcmdWithAnInteger> fSetCUDAHeapLimitCmd;
+  std::unique_ptr<G4UIcmdWithAnInteger> fSetDeviceStackLimitCmd;
+  std::unique_ptr<G4UIcmdWithAnInteger> fSetDeviceHeapLimitCmd;
+  std::unique_ptr<G4UIcmdWithAnInteger> fSetCUDAStackLimitCmd; ///< Deprecated alias of fSetDeviceStackLimitCmd
+  std::unique_ptr<G4UIcmdWithAnInteger> fSetCUDAHeapLimitCmd;  ///< Deprecated alias of fSetDeviceHeapLimitCmd
   std::unique_ptr<G4UIcmdWithAnInteger> fSetAdePTSeedCmd;
   std::unique_ptr<G4UIcmdWithAnInteger> fSetFinishOnCpuCmd;
   std::unique_ptr<G4UIcmdWithAnInteger> fSetMaxWDTIterCmd;

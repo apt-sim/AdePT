@@ -11,12 +11,12 @@
 
 namespace adept::transport {
 
-void freeCuda(void *ptr)
+void freeDevice(void *ptr)
 {
   if (ptr) ADEPT_DEVICE_API_CALL(Free(ptr));
 }
 
-void freeCudaHost(void *ptr)
+void freeMallocHost(void *ptr)
 {
   if (ptr) ADEPT_DEVICE_API_CALL(FreeHost(ptr));
 }
@@ -66,12 +66,12 @@ void freePinnedHost(void *ptr)
   ::operator delete(ptr, std::align_val_t{kPinnedHostAlignment});
 }
 
-void freeCudaStream(void *stream)
+void freeStream(void *stream)
 {
   if (stream) ADEPT_DEVICE_API_CALL(StreamDestroy(*static_cast<ADEPT_DEVICE_API_SYMBOL(Stream_t) *>(stream)));
 }
 
-void freeCudaEvent(void *event)
+void freeEvent(void *event)
 {
   if (event) ADEPT_DEVICE_API_CALL(EventDestroy(*static_cast<ADEPT_DEVICE_API_SYMBOL(Event_t) *>(event)));
 }
@@ -79,12 +79,12 @@ void freeCudaEvent(void *event)
 // Instantiate the deleters for specific types.
 #ifdef ADEPT_DEVICE_SOURCE
 template <>
-struct CudaDeleter<ADEPT_DEVICE_API_SYMBOL(Stream_t)> {
-  void operator()(ADEPT_DEVICE_API_SYMBOL(Stream_t) * stream) const { freeCudaStream(stream); }
+struct DeviceDeleter<ADEPT_DEVICE_API_SYMBOL(Stream_t)> {
+  void operator()(ADEPT_DEVICE_API_SYMBOL(Stream_t) * stream) const { freeStream(stream); }
 };
 template <>
-struct CudaDeleter<ADEPT_DEVICE_API_SYMBOL(Event_t)> {
-  void operator()(ADEPT_DEVICE_API_SYMBOL(Event_t) * event) const { freeCudaEvent(event); }
+struct DeviceDeleter<ADEPT_DEVICE_API_SYMBOL(Event_t)> {
+  void operator()(ADEPT_DEVICE_API_SYMBOL(Event_t) * event) const { freeEvent(event); }
 };
 #endif
 

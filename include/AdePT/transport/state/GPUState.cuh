@@ -29,7 +29,7 @@
 namespace adept::transport {
 
 /// @brief Holds all GPU resources needed to manage in-flight tracks of one particle species:
-///        track buffer, slot manager, interaction queues, CUDA stream and event.
+///        track buffer, slot manager, interaction queues, device stream and event.
 template <typename TrackT>
 struct SpeciesState {
   TrackT *tracks{nullptr};
@@ -86,7 +86,7 @@ struct GPUstate {
   // allocated.
   ParticleQueues woodcockQueues;
 
-  std::vector<void *> allCudaPointers;
+  std::vector<void *> allDevicePointers;
   // Create a stream to synchronize kernels of all particle types.
   ADEPT_DEVICE_API_SYMBOL(Stream_t) stream; ///< all-particle sync stream
 
@@ -134,14 +134,14 @@ struct GPUstate {
       destroySpeciesSync(electrons);
       destroySpeciesSync(positrons);
       destroySpeciesSync(gammas);
-      for (void *ptr : allCudaPointers) {
+      for (void *ptr : allDevicePointers) {
         ADEPT_DEVICE_API_CALL(Free(ptr));
       }
     } catch (const std::exception &e) {
       std::cerr << "\033[31m" << "GPUstate::~GPUstate : Error during device API call" << "\033[0m" << std::endl;
       std::cerr << "\033[31m" << e.what() << "\033[0m" << std::endl;
     }
-    allCudaPointers.clear();
+    allDevicePointers.clear();
   }
 };
 

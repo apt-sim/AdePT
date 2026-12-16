@@ -83,7 +83,7 @@ options as compile definitions; a definition that disagrees with the installatio
 Set `GPU_MAX_HW_QUEUES=8` at run time. HIP maps streams onto this many in-order hardware queues (default 4). The
 transport creates 10 streams; with too few queues, a stream waiting on an event also stalls the streams sharing its
 queue. On an RX 7900 XTX, 8 queues gave 1.25x in the event loop over the default; 10 queues gave no further gain. Each hardware queue reserves its own
-scratch memory for the device stack (`/adept/setCUDAStackLimit`), sized for the whole GPU, so device memory use grows
+scratch memory for the device stack (`/adept/setDeviceStackLimit`), sized for the whole GPU, so device memory use grows
 with `GPU_MAX_HW_QUEUES` times the stack limit. AdePT prints a warning when the variable is unset or below 8.
 
 ## Optional: Run Tests

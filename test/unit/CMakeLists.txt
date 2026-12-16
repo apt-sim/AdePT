@@ -73,7 +73,7 @@ set(ADEPT_HEADER_ONLY_GTESTS
   test_queue.cu                # Unit tests for mpmc_bounded_queue
   test_slot_manager.cu         # Unit tests for SlotManager ownership and device behavior
   test_track_block.cu          # Unit tests for BlockData
-  test_variable_size_obj_allocator.cu # Unit tests for CPU/CUDA variable-size allocators
+  test_variable_size_obj_allocator.cu # Unit tests for CPU/device variable-size allocators
 )
 
 set(ADEPT_TRANSPORT_UNIT_TESTS
@@ -110,7 +110,7 @@ set(ADEPT_G4_INTEGRATION_GTESTS
   test_replayed_user_information.cpp # Regression test for user information attached during replays without host data
   test_returned_track_boundary.cpp # Regression test for zero-step CPU/GPU boundary handovers
   test_handoff_validation.cpp # Unit test for the handoff validation (/adept/validateHandoff)
-  test_return_step_options.cpp # Unit test for freezing GPU return-step options
+  test_return_step_options.cpp # Unit tests for freezing GPU return-step options and for deprecated commands
   test_energy_loss_fluctuation.cpp # Regression test: AdePT physics keeps the Geant4 energy loss fluctuations
 )
 

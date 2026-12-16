@@ -15,8 +15,8 @@
 #include <AdePT/transport/support/Portability.hh>
 
 #ifdef ADEPT_DEVICE_SOURCE
-// Compiling with nvcc
-#define COPCORE_IMPL cuda
+// Compiling with nvcc or hip-clang
+#define COPCORE_IMPL device
 #else
 #define COPCORE_IMPL cxx
 #endif
@@ -24,7 +24,7 @@
 namespace copcore {
 
 /** @brief Backend types enumeration */
-enum BackendType { CPU = 0, CUDA, HIP };
+enum BackendType { CPU = 0, Device };
 
 /** @brief Trigger a runtime error depending on the backend */
 #if defined(__HIP__)

@@ -18,7 +18,7 @@
 
 namespace adept {
 /**
- * @brief A portable atomic type. Not all base types are supported by CUDA.
+ * @brief A portable atomic type. Not all base types are supported by the device backends.
  * @details Objects updated by device atomics must live in device memory. Host-resident memory (pinned host memory,
  * managed memory on GPUs without page migration) is reached over PCIe, which supports only add, exchange and
  * compare-and-swap: on AMD GPUs the other operations (subtract, and, or, ...) are silently lost there.
@@ -30,7 +30,7 @@ struct AtomicBase_t {
   /// Standard library atomic behaviour.
   using AtomicType_t = std::atomic<Type>;
 #else
-  /// CUDA atomic operations.
+  /// Device atomic operations.
   using AtomicType_t = Type;
 #endif
 
@@ -85,7 +85,7 @@ struct AtomicBase_t {
   /** @brief Atomically loads and returns the current value of the atomic variable. */
   __device__ Type load() const
   {
-    // There is no atomic load on CUDA. Issue a memory fence to get the required
+    // The device backends have no atomic load. Issue a memory fence to get the required
     // semantics and make sure that the value is really loaded from memory.
     __threadfence();
     return fData;

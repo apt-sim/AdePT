@@ -16,8 +16,8 @@ struct AdePTTransportConfig {
   unsigned int trackCapacity{0};
   unsigned int stepCapacity{0};
   int debugLevel{0};
-  int cudaStackLimit{0};
-  int cudaHeapLimit{0};
+  int deviceStackLimit{0};
+  int deviceHeapLimit{0};
   unsigned short lastNParticlesOnCPU{0};
   unsigned short maxWDTIter{5};
   adept::transport::TransportKernelOptions kernelOptions{};

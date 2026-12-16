@@ -35,7 +35,7 @@ for particle in e- gamma; do
 /adept/setMillionsOfTrackSlots 1
 /adept/setMillionsOfHitSlots 1
 /adept/setCPUCapacityFactor 2.5
-/adept/setCUDAStackLimit 8192
+/adept/setDeviceStackLimit 8192
 /adept/FinishLastNParticlesOnCPU 100
 /adept/setTrackInAllRegions true
 /process/em/applyCuts true

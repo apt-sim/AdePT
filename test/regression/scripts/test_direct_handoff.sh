@@ -44,7 +44,7 @@ cat >"${MACRO_FILE}" <<EOF
 /adept/setMillionsOfTrackSlots 1
 /adept/setMillionsOfHitSlots 1
 /adept/setCPUCapacityFactor 2.5
-/adept/setCUDAStackLimit 8192
+/adept/setDeviceStackLimit 8192
 /adept/directHandoff true
 /adept/setTrackInAllRegions false
 /adept/addGPURegion caloregion

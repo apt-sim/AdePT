@@ -3,7 +3,7 @@
 
 /**
  * @file mpmc_bounded_queue.h
- * @brief Implementation of CUDA-aware multi-producer, multi-consumer bounded queue
+ * @brief Implementation of device-aware multi-producer, multi-consumer bounded queue
  * @author Andrei Gheata
  * based on http://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue
  */

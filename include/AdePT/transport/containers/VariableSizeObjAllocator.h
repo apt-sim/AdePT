@@ -9,7 +9,7 @@
  * @author Andrei Gheata (andrei.gheata@cern.ch).
  *
  * @details A standard allocator providing allocate/deallocate interface
- * for VariableSizeObj objects. Specializations are provided for CPU, CUDA and *TODO* HIP.
+ * for VariableSizeObj objects. Specializations are provided for the CPU and for the device (CUDA or HIP).
  */
 
 #include <cstddef>
@@ -26,9 +26,9 @@ class VariableSizeObjAllocator {};
 
 #ifdef ADEPT_DEVICE_SOURCE
 
-/** @brief Partial variable-size allocator specialization for the CUDA backend */
+/** @brief Partial variable-size allocator specialization for the device backend (CUDA or HIP) */
 template <class T>
-class VariableSizeObjAllocator<T, BackendType::CUDA> {
+class VariableSizeObjAllocator<T, BackendType::Device> {
 public:
   using value_type = T;
 
@@ -39,7 +39,7 @@ public:
   VariableSizeObjAllocator(const VariableSizeObjAllocator &) = default;
 
   template <class U>
-  VariableSizeObjAllocator(const VariableSizeObjAllocator<U, BackendType::CUDA> &other) : fDeviceId(other.device())
+  VariableSizeObjAllocator(const VariableSizeObjAllocator<U, BackendType::Device> &other) : fDeviceId(other.device())
   {
   }
 

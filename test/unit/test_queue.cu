@@ -3,7 +3,7 @@
 
 /**
  * @file test_queue.cu
- * @brief Unit tests for the CUDA-aware bounded multi-producer/multi-consumer queue.
+ * @brief Unit tests for the device-aware bounded multi-producer/multi-consumer queue.
  * @author Andrei Gheata (andrei.gheata@cern.ch)
  */
 
