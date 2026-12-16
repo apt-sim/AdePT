@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <AdePT/transport/support/Macros.h>
+
 #if defined(__HIP__)
 // nvcc includes the CUDA runtime implicitly, hip-clang does not
 #include <hip/hip_runtime.h>
@@ -75,30 +77,6 @@ inline hipError_t hipMallocHost(T **ptr, size_t size)
 #define ADEPT_DEVICE_PLATFORM none
 #define ADEPT_DEVICE_PLATFORM_UPPER_STR ""
 #define ADEPT_DEVICE_API_SYMBOL(TOK) void
-#endif
-
-/*!
- * \def ADEPT_DEVICE_SOURCE
- *
- * Defined and true if building a HIP or CUDA source file. This is a generic
- * replacement for \c __CUDACC__ .
- */
-/*!
- * \def ADEPT_DEVICE_COMPILE
- *
- * Defined and true if building device code in HIP or CUDA. This is a generic
- * replacement for \c __CUDA_ARCH__ .
- */
-#if defined(__CUDACC__) || defined(__HIP__)
-#define ADEPT_DEVICE_SOURCE 1
-#elif defined(__DOXYGEN__)
-#define ADEPT_DEVICE_SOURCE 0
-#endif
-
-#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
-#define ADEPT_DEVICE_COMPILE 1
-#elif defined(__DOXYGEN__)
-#define ADEPT_DEVICE_COMPILE 0
 #endif
 
 /*!

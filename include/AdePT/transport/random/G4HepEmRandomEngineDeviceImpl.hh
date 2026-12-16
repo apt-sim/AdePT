@@ -7,7 +7,7 @@
 
 #include <G4HepEmRandomEngine.hh>
 
-#ifdef COPCORE_DEVICE_COMPILATION
+#ifdef ADEPT_DEVICE_COMPILE
 // G4HepEm expects the consumer to supply device-side implementations for
 // flat/flatArray. AdePT binds that interface to RanluxppDouble here.
 // Device pass only: the host definitions come from the G4HepEm library. clang (HIP) matches a definition to its

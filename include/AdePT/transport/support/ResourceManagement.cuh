@@ -77,7 +77,7 @@ void freeCudaEvent(void *event)
 }
 
 // Instantiate the deleters for specific types.
-#ifdef COPCORE_CUDA_COMPILER
+#ifdef ADEPT_DEVICE_SOURCE
 template <>
 struct CudaDeleter<ADEPT_DEVICE_API_SYMBOL(Stream_t)> {
   void operator()(ADEPT_DEVICE_API_SYMBOL(Stream_t) * stream) const { freeCudaStream(stream); }

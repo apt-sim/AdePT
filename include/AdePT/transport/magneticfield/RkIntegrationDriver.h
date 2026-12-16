@@ -134,7 +134,7 @@ inline __host__ __device__ Real_t RkIntegrationDriver<Stepper_t, Real_t, Int_t, 
 #endif
     htry = hgood;
     if (goodStep && !done) {
-#ifdef COPCORE_DEVICE_COMPILATION
+#ifdef ADEPT_DEVICE_COMPILE
 #pragma unroll
 #endif
       for (int i = 0; i < Nvar; i++) {
