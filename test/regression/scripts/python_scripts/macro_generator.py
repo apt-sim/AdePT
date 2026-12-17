@@ -56,8 +56,11 @@ def generate_macro(template_path, output_path, args):
             f"/detector/setCovfieBfieldFile {args.covfie_bfield_file}\n"
             f"/adept/setCovfieBfieldFile {args.covfie_bfield_file}"
         )
-    else:
+    elif any(float(component) != 0.0 for component in args.detector_field.split()):
         field_setup = f"/detector/setField {args.detector_field} tesla"
+    else:
+        # No field command: ADEPT_USE_EXT_BFIELD builds reject /detector/setField, also for a zero vector.
+        field_setup = ""
     macro_content = macro_content.replace("$field_setup", field_setup)
     macro_content = macro_content.replace("$adept_seed", str(args.adept_seed))
     macro_content = macro_content.replace("$gun_type", str(args.gun_type))
@@ -139,7 +142,7 @@ def main():
     parser.add_argument("--direct_handoff", default="False",
                         help="True or False: hand returned tracks back to Geant4 as they arrive (not reproducible)")
     parser.add_argument("--detector_field", type=str, default="0 0 0",
-                        help="Constant magnetic field vector in tesla, format: 'Bx By Bz' (default: '0 0 0')")
+                        help="Constant magnetic field vector in tesla, format: 'Bx By Bz' (default: '0 0 0', no field command)")
     parser.add_argument("--covfie_bfield_file", type=str, default="",
                         help="Path to a Covfie magnetic field file. If set, detector_field is ignored.")
     parser.add_argument("--adept_seed", type=int, default=1234567,
