@@ -1056,13 +1056,14 @@ TEST(FieldPropagatorRungeKuttaNavigation, MixedPrecisionMultiChordAdvancesWithMo
   // the first is validated against the refreshed safety and no boundary is hit.
   FiniteSafetyNavigator::Reset(/*safetyValue=*/2.5, /*boundaryDist=*/-1.0, /*boundaryCall=*/-1);
 
-  const double physicsStep = 10.0;
+  const double physicsStep = 10.2; // not representable in float
   const double moved       = Propagator::ComputeStepAndNextVolume(
       field, 100.0 * MeV, copcore::units::kElectronMassC2, -1, physicsStep, SafeLengthForArc(2.0), position, direction,
       currentState, nextState, hitSurfaceIndex, propagated, safetyCache, 10, itersDone, 0, false);
 
   EXPECT_TRUE(propagated);
-  EXPECT_NEAR(moved, physicsStep, 1.0e-4 * physicsStep);
+  // Exactly the requested length, although the float arcs do not add up to it.
+  EXPECT_EQ(moved, physicsStep);
   // Several 2 mm chords were integrated, each starting from the advanced position.
   EXPECT_GE(FiniteSafetyNavigator::safetyCalls, 3);
   // With R ~ 167 mm the 10 mm arc stays close to its chord.

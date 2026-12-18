@@ -562,5 +562,9 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   propagated = found_end;
   itersDone += chordIters;
 
+  // Due to rounding errors, the sum of the arcs may not add up to the full physicsStep, especially in mixed precision.
+  // If the end was found without hitting a boundary, the full step was done, so return exactly physicsStep.
+  if (found_end && !next_state.IsOnBoundary()) stepDone = physicsStep;
+
   return stepDone;
 }
