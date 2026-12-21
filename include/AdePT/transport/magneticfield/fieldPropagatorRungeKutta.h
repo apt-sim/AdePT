@@ -81,8 +81,9 @@ public:
   /// step before a retry is needed.
   static constexpr double kChordArcFactor = 1.7888543819998317;
 
-  /// Most refinements of boundary crossings in one call. Beyond it, the crossing found on the chord is accepted, also
-  /// when its estimated distance from the track is above deltaIntersection.
+  /// Most refinements of boundary crossings in one call, besides the one aimed at the surface (HermiteAimedArc). Beyond
+  /// them, the crossing found on the chord is accepted, also when its estimated distance from the track is above
+  /// deltaIntersection.
   static constexpr int kMaxCrossingRefinements = 3;
 
 protected:
@@ -381,6 +382,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   const double inv_momentumMag = 1.0 / momentumMag;
   bool safetyRefreshed         = false; ///< safety was already refreshed at the current chord start
   int crossingRefinements      = 0;     ///< boundary crossings refined in this call
+  bool aimedRefinement         = false; ///< one of them was aimed at the surface (at most one is)
   double firstChordArc         = 0.;    ///< arc of the first chord of a step starting on a boundary, while refined
   Real_t firstChordHint        = 0.;    ///< step hint that reproduces the integration of that chord
   int chordRetries             = 0;     ///< chord-distance retries in a row from the same start
@@ -563,7 +565,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       maxNextSafeMove     = firstChordArc;
       last_good_step      = firstChordHint;
       firstChordArc       = 0.;
-      crossingRefinements = kMaxCrossingRefinements;
+      crossingRefinements = kMaxCrossingRefinements + 1; // no further refinement, aimed or not
       continueIteration   = true;
       ++chordIters;
 #if ADEPT_DEBUG_TRACK > 0
@@ -672,29 +674,35 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       // The chord meets the surface at the fraction f of its length. There, a circular arc lies 4 f (1 - f) times
       // the chord distance away from the chord, which estimates how far the crossing point found on the chord is
       // from the track. As in Geant4, the crossing is accepted within deltaIntersection. Otherwise the arc is
-      // integrated again from the same start, shorter, so that its chord ends close to the surface (a refinement): its
-      // length is aimed at the surface (HermiteAimedArc), or, where the aim does not apply, set by the chord fraction.
-      // That chord meets the surface close to its end, where f (1 - f) is small, or it ends short of the surface, and
-      // the next chord then meets the surface near its start. A refinement therefore starts only while
-      // the iteration limit leaves two more passes, for the refined arc and for the chord after it; otherwise a refined
-      // arc ending short of the surface would end the call there, without a boundary. It also starts at most
-      // kMaxCrossingRefinements times per call, and only while the refined arc is longer than kBoundaryAmbiguity.
-      // When a limit stops the refinement, the crossing on the chord is accepted even if its estimated distance from
-      // the track is above deltaIntersection. This happens mostly at shallow crossings, where a refinement gains less.
+      // integrated again from the same start, shorter, so that its chord ends close to the surface (a refinement).
+      // Once per call, its length is aimed at the surface (HermiteAimedArc). Otherwise, and where the aim does not
+      // apply, it is set by the chord fraction, which shortens the arc on every pass. A repeated aim would not: on a
+      // large-angle chord the Hermite curve is coarse, and the aim can land past the surface on every pass. The aimed
+      // refinement does not count against kMaxCrossingRefinements, so a failed aim costs one pass and leaves all
+      // chord-fraction refinements. The refined chord meets the surface close to its end, where f (1 - f) is small, or
+      // it ends short of the surface, and the next chord then meets the surface near its start. A refinement therefore
+      // starts only while the iteration limit leaves two more passes, for the refined arc and for the chord after it;
+      // otherwise a refined arc ending short of the surface would end the call there, without a boundary. It also
+      // starts at most kMaxCrossingRefinements times per call (besides the aimed one), and only while the refined arc
+      // is longer than kBoundaryAmbiguity. When a limit stops the refinement, the crossing on the chord is accepted
+      // even if its estimated distance from the track is above deltaIntersection. This happens mostly at shallow
+      // crossings, where a refinement gains less.
       const double intersectionError    = 4. * fraction * (1. - fraction) * chordDistance;
       double refinedArc                 = fraction * double(arcAdvanced);
       const bool firstChordFromBoundary = stepDone == 0 && current_state.IsOnBoundary();
 
       if (intersectionError > fieldConstants::deltaIntersection && chordIters + 2 < max_iterations &&
-          crossingRefinements < kMaxCrossingRefinements && refinedArc > kBoundaryAmbiguity) {
+          crossingRefinements < kMaxCrossingRefinements + int(aimedRefinement) && refinedArc > kBoundaryAmbiguity) {
         const vecgeom::Vector3D<double> crossing = position + move * chordDir;
         vecgeom::Vector3D<double> normal;
         double aimedArc;
-        if (CrossedSurfaceNormal(crossing, current_state, next_state, normal) &&
+        if (!aimedRefinement && CrossedSurfaceNormal(crossing, current_state, next_state, normal) &&
             HermiteAimedArc(position, direction, endPosition, endDirection, double(arcAdvanced), crossing, normal,
                             fraction, chordDistance, fieldConstants::deltaIntersection, aimedArc) &&
-            aimedArc > kBoundaryAmbiguity)
-          refinedArc = aimedArc;
+            aimedArc > kBoundaryAmbiguity) {
+          refinedArc      = aimedArc;
+          aimedRefinement = true;
+        }
         // Kept, with firstChordHint, to integrate this chord again exactly as now, should a refined chord meet another
         // surface (see above).
         if (crossingRefinements == 0 && firstChordFromBoundary) firstChordArc = safeArc;

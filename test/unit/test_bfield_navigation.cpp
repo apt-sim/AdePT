@@ -116,6 +116,33 @@ struct RecordingCircularPropagatorDriver {
   }
 };
 
+// Exact circular motion on a circle of radius 0.2 mm, below deltaChord, so that one arc can turn by about half a turn.
+struct TightCircularPropagatorDriver {
+  static constexpr double kRadius = 0.2;
+  inline static std::array<double, 16> requestedSteps{};
+  inline static unsigned int calls = 0;
+
+  static void Reset()
+  {
+    calls = 0;
+    requestedSteps.fill(0.0);
+  }
+
+  static double Advance(vecgeom::Vector3D<double> &position, vecgeom::Vector3D<double> &momentum, int, double step,
+                        const DummyField &, double[kNvar], double &lastGoodStep, unsigned int, int)
+  {
+    if (calls < requestedSteps.size()) requestedSteps[calls] = step;
+    ++calls;
+    const double angle = step / kRadius;
+    const auto tangent = momentum.Unit();
+    const vecgeom::Vector3D<double> normal{-tangent[1], tangent[0], 0.0};
+    position += kRadius * (std::sin(angle) * tangent + (1.0 - std::cos(angle)) * normal);
+    momentum     = momentum.Mag() * (std::cos(angle) * tangent + std::sin(angle) * normal);
+    lastGoodStep = step;
+    return step;
+  }
+};
+
 // Reports that the requested RK advance did not fully finish, while still
 // returning a nonzero accepted endpoint. RkIntegrationDriver can do this after
 // exhausting its trial budget with partial accepted progress, and the propagator
@@ -1639,6 +1666,77 @@ TEST(FieldPropagatorRungeKuttaNavigation, RefinedArcEndingShortOfTheSurfaceReach
   EXPECT_LT(RecordingCircularPropagatorDriver::requestedSteps[8], 1.5);
   EXPECT_NEAR(n.Dot(result.position), n.Dot(CirclePoint(s / kCircleRadius)), 1.0e-10);
   EXPECT_LE(DistanceFromCircle(result.position), fieldConstants::deltaIntersection);
+}
+
+namespace {
+
+// Propagates from the origin along +x on the circle of TightCircularPropagatorDriver (radius 0.2 mm, bending towards
+// +y) towards the plane n.r = d, with a 1 mm physics step, the safe length 0.316 mm (arcs of 0.566 mm, which turn by
+// 162 degrees) and 10 iterations.
+PlaneCrossingResult CrossPlaneOnTightCircle(const vecgeom::Vector3D<double> &n, double d, bool normalKnown)
+{
+  using Propagator = fieldPropagatorRungeKutta<DummyField, TightCircularPropagatorDriver, double, PlaneNavigator>;
+  TightCircularPropagatorDriver::Reset();
+  PlaneNavigator::Reset(n, d, normalKnown);
+
+  PlaneCrossingResult result;
+  result.position         = {0.0, 0.0, 0.0};
+  result.direction        = {1.0, 0.0, 0.0};
+  const auto currentState = MakeState(kParentNavIndex, false);
+  long hitSurfaceIndex    = -1;
+  int itersDone           = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(result.position, 0.0);
+  result.moved = Propagator::ComputeStepAndNextVolume(
+      DummyField{}, 10.0, 1.0, 1, /*physicsStep=*/1.0, /*safeLength=*/0.316227766, result.position, result.direction,
+      currentState, result.nextState, hitSurfaceIndex, result.propagated, safetyCache, /*max_iterations=*/10, itersDone,
+      0, false);
+  return result;
+}
+
+} // namespace
+
+// A large-angle chord: the first arc, 0.566 mm on a circle of radius 0.2 mm, turns by 162 degrees, and its chord meets
+// the plane cos(2.84) x + sin(2.84) y = 0.052 mm, which the track crosses at 0.561 mm, just before the arc's end. The
+// Hermite curve of so large an arc is coarse: the aim lands a few micrometres past the crossing, and its chord fails
+// the crossing check. Aimed again, every later arc from the same start would land there as well, and the refinements
+// would run out with the crossing 25 um off the track and a step length of 0.369 mm. Only one refinement per call is
+// aimed, and it does not count against kMaxCrossingRefinements: after it, the chord fraction shortens the arc as
+// without the aim, which costs one pass more than without the plane's normal.
+TEST(FieldPropagatorRungeKuttaNavigation, RefinesAtTheChordFractionAfterAMissedAim)
+{
+  constexpr double radius = TightCircularPropagatorDriver::kRadius;
+  const vecgeom::Vector3D<double> n{std::cos(2.84), std::sin(2.84), 0.0};
+  constexpr double d     = 0.052;
+  const auto circlePoint = [](double phi) {
+    return vecgeom::Vector3D<double>{radius * std::sin(phi), radius * (1.0 - std::cos(phi)), 0.0};
+  };
+  // Arc length to the track's first crossing with the plane, by bisection on the turning angle
+  double lo = 0.0, hi = 1.0e-3;
+  while (n.Dot(circlePoint(hi)) < d) {
+    lo = hi;
+    hi += 1.0e-3;
+  }
+  for (int i = 0; i < 100; ++i) {
+    const double mid                        = 0.5 * (lo + hi);
+    (n.Dot(circlePoint(mid)) < d ? lo : hi) = mid;
+  }
+  const double crossingArc = radius * 0.5 * (lo + hi);
+
+  const auto withoutAim           = CrossPlaneOnTightCircle(n, d, /*normalKnown=*/false);
+  const unsigned int callsWithout = TightCircularPropagatorDriver::calls;
+  const auto withAim              = CrossPlaneOnTightCircle(n, d, /*normalKnown=*/true);
+  const unsigned int callsWith    = TightCircularPropagatorDriver::calls;
+
+  for (const auto &result : {withoutAim, withAim}) {
+    EXPECT_TRUE(result.propagated);
+    EXPECT_TRUE(result.nextState.IsOnBoundary());
+    EXPECT_NEAR(n.Dot(result.position), d, 1.0e-10);
+    EXPECT_LE(std::abs((result.position - vecgeom::Vector3D<double>{0.0, radius, 0.0}).Length() - radius),
+              fieldConstants::deltaIntersection);
+    EXPECT_NEAR(result.moved, crossingArc, fieldConstants::deltaIntersection);
+  }
+  EXPECT_LE(callsWith, callsWithout + 1);
 }
 
 namespace {
