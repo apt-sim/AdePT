@@ -729,15 +729,16 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       direction   = direction * (1.0 - fraction) + endDirection * fraction;
       direction   = direction.Unit();
       momentumVec = momentumMag * direction;
-      // safeArc is how much the track would have been moved if not hitting the boundary
-      // We approximate the actual reduction along the curved trajectory to be the same
-      // as the reduction of the full chord due to the boundary crossing.
 #if ADEPT_DEBUG_TRACK > 0
       if (verbose) {
         printf("| linear step to crossing point %g hitting ", move);
         next_state.Print();
       }
 #endif
+      // The step length is the arc length up to the crossing, not the distance along the chord, which is shorter. As in
+      // Geant4, it is taken as the same fraction of the arc as of the chord: at an accepted crossing, this is within
+      // deltaIntersection of the true arc length on a circular arc of up to half a turn.
+      move              = fraction * double(arcAdvanced);
       continueIteration = false;
     }
 
