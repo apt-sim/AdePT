@@ -145,6 +145,45 @@ struct TightCircularPropagatorDriver {
   }
 };
 
+// Exact motion by arc length along the curve y = 0.4 ((x - 0.05) (x - 0.7) (x - 0.82) + 0.0287) mm in the x-y plane,
+// from the origin: the track in a field that changes along it, whose bending reverses. It crosses the plane
+// y = 0.01148 mm three times, at x = 0.05, 0.7 and 0.82 mm.
+struct SCurvePropagatorDriver {
+  static double Y(double x) { return 0.4 * ((x - 0.05) * (x - 0.7) * (x - 0.82) + 0.0287); }
+  static double Slope(double x)
+  {
+    return 0.4 * ((x - 0.7) * (x - 0.82) + (x - 0.05) * (x - 0.82) + (x - 0.05) * (x - 0.7));
+  }
+  // Arc length from x = a to x = b, by Simpson's rule
+  static double ArcLength(double a, double b)
+  {
+    constexpr int n  = 200;
+    const double dx  = (b - a) / n;
+    const auto speed = [](double x) { return std::sqrt(1.0 + Slope(x) * Slope(x)); };
+    double sum       = speed(a) + speed(b);
+    for (int i = 1; i < n; ++i)
+      sum += (i % 2 ? 4.0 : 2.0) * speed(a + i * dx);
+    return sum * dx / 3.0;
+  }
+
+  static double Advance(vecgeom::Vector3D<double> &position, vecgeom::Vector3D<double> &momentum, int, double step,
+                        const DummyField &, double[kNvar], double &lastGoodStep, unsigned int, int)
+  {
+    // The x where the arc length from the current point reaches the step, by bisection
+    const double x0 = position[0];
+    double lo = x0, hi = x0 + step;
+    for (int i = 0; i < 100; ++i) {
+      const double mid                      = 0.5 * (lo + hi);
+      (ArcLength(x0, mid) < step ? lo : hi) = mid;
+    }
+    const double x = 0.5 * (lo + hi);
+    position       = {x, Y(x), 0.0};
+    momentum       = momentum.Mag() * vecgeom::Vector3D<double>{1.0, Slope(x), 0.0}.Unit();
+    lastGoodStep   = step;
+    return step;
+  }
+};
+
 // Reports that the requested RK advance did not fully finish, while still
 // returning a nonzero accepted endpoint. RkIntegrationDriver can do this after
 // exhausting its trial budget with partial accepted progress, and the propagator
@@ -1766,6 +1805,41 @@ TEST(FieldPropagatorRungeKuttaNavigation, ReturnsTheArcLengthToAnAimedCrossing)
               fieldConstants::deltaIntersection);
     EXPECT_NEAR(result.moved, crossingArc, fieldConstants::deltaIntersection);
   }
+}
+
+// A track whose bending reverses: its first arc, 1.005 mm, crosses the plane y = 0.01148 mm three times, at x = 0.05,
+// 0.7 and 0.82 mm, and its chord meets the plane once. The Hermite curve of the arc crosses the plane three times as
+// well. An arc aimed at a later crossing would end between the second and the third, on the same side of the plane as
+// the start, and the track would move there without a boundary, through the volume beyond the plane. The aim is used
+// only where the curve crosses the plane once; here the refinement uses the chord fraction, and the step ends at the
+// first crossing.
+TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimWhereTheCurveCrossesThePlaneMoreThanOnce)
+{
+  using Propagator = fieldPropagatorRungeKutta<DummyField, SCurvePropagatorDriver, double, PlaneNavigator>;
+  const vecgeom::Vector3D<double> n{0.0, 1.0, 0.0};
+  constexpr double d = 0.01148;
+  PlaneNavigator::Reset(n, d, /*withNormal=*/true);
+
+  vecgeom::Vector3D<double> position{0.0, 0.0, 0.0};
+  vecgeom::Vector3D<double> direction = vecgeom::Vector3D<double>{1.0, 0.26, 0.0}.Unit();
+  const auto currentState             = MakeState(kParentNavIndex, false);
+  vecgeom::NavigationState nextState;
+  long hitSurfaceIndex = -1;
+  bool propagated      = false;
+  int itersDone        = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(position, 0.0);
+  const double moved = Propagator::ComputeStepAndNextVolume(
+      DummyField{}, 10.0, 1.0, 1, /*physicsStep=*/1.004609, /*safeLength=*/0.662669, position, direction, currentState,
+      nextState, hitSurfaceIndex, propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
+
+  EXPECT_TRUE(propagated);
+  EXPECT_TRUE(nextState.IsOnBoundary());
+  EXPECT_NEAR(position[1], d, 1.0e-10);
+  // At the first crossing, x = 0.05 mm, where the track meets the plane at 11 degrees: a point on the plane within
+  // deltaIntersection of the track lies within about 5 deltaIntersection of it along x
+  EXPECT_NEAR(position[0], 0.05, 5.0 * fieldConstants::deltaIntersection);
+  EXPECT_NEAR(moved, SCurvePropagatorDriver::ArcLength(0.0, 0.05), 5.0 * fieldConstants::deltaIntersection);
 }
 
 namespace {

@@ -135,7 +135,7 @@ protected:
   /// of the predicted arc.
   /// @param chordDistance Distance between the arc and its chord
   /// @param[out] aimedArc Arc length to integrate next
-  /// @return False if the curve does not meet the plane inside the arc
+  /// @return False if the curve does not meet the plane inside the arc, or crosses it more than once
   static inline __host__ __device__ bool HermiteAimedArc(
       vecgeom::Vector3D<double> const &x0, vecgeom::Vector3D<double> const &t0, vecgeom::Vector3D<double> const &x1,
       vecgeom::Vector3D<double> const &t1, double arc, vecgeom::Vector3D<double> const &crossing,
@@ -301,6 +301,17 @@ inline __host__ __device__ bool fieldPropagatorRungeKutta<Field_t, RkDriver_t, R
   // g(u) = normal . (H(u) - crossing), is the same cubic with the end conditions projected on the normal:
   const double a0 = normal.Dot(x0 - crossing), a1 = h * normal.Dot(t0);
   const double a2 = normal.Dot(x1 - crossing), a3 = h * normal.Dot(t1);
+  // Where the bending of the track reverses along the arc, the curve can cross the plane three times, and Newton's
+  // method can find a later crossing. An arc aimed there could end on the start's side of the plane, and the track
+  // would move past the earlier crossings without a boundary. The chord crosses the plane, so the curve's ends lie on
+  // either side of it, and the curve crosses it once or three times: three times only if g turns twice in (0, 1).
+  // Then the slope g'(u) = 3 c3 u^2 + 2 c2 u + a1, with g(u) = ((c3 u + c2) u + a1) u + a0, has the same sign at both
+  // ends (a1 at u = 0, a3 at u = 1) and the opposite sign at its extremum u = -c2 / (3 c3). The aim is not used then.
+  const double c3 = 2. * a0 + a1 - 2. * a2 + a3, c2 = -3. * a0 - 2. * a1 + 3. * a2 - a3;
+  if (a1 * a3 > 0. && c3 != 0.) {
+    const double extremum = -c2 / (3. * c3);
+    if (extremum > 0. && extremum < 1. && a1 * (a1 + c2 * extremum) < 0.) return false;
+  }
   // Newton's method for g(u) = 0, from the chord's crossing fraction: u <- u - g(u) / g'(u). Four steps, without a
   // convergence test: a poor u only gives a poor aim, which costs one more refinement. Where the curve runs almost
   // parallel to the plane, g' is near zero and u jumps out of the arc; the caller then uses the chord fraction.
