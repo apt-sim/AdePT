@@ -55,6 +55,16 @@ vecgeom::NavigationState MakeState(unsigned long navIndex, bool onBoundary)
   return state;
 }
 
+// The states of these tests have no VecGeom volumes, so the fake navigators provide the normal of a crossed surface
+// themselves: none, so that refinements fall back to the chord fraction.
+struct NoSurfaceNormal {
+  static bool CrossedSurfaceNormal(const vecgeom::Vector3D<double> &, const vecgeom::NavigationState &,
+                                   const vecgeom::NavigationState &, vecgeom::Vector3D<double> &)
+  {
+    return false;
+  }
+};
+
 // Simulates the all-trials-failed path in RkIntegrationDriver::Advance. It
 // leaves the endpoint unchanged, which is the case that used to risk normalizing
 // a zero-length chord.
@@ -158,7 +168,7 @@ struct TinyBentChordPropagatorDriver {
 
 // Navigator used when a test expects the propagator to return before geometry
 // stepping. Any ComputeStepAndNextVolume call is therefore a test failure.
-struct ThrowingNavigator {
+struct ThrowingNavigator : NoSurfaceNormal {
   static constexpr double kBoundaryPush = 0.0;
   inline static int stepCalls           = 0;
   inline static int safetyCalls         = 0;
@@ -196,7 +206,7 @@ struct ThrowingNavigator {
 // Fake navigator with a boundary at one quarter of the proposed chord. This
 // verifies that fieldPropagatorRungeKutta shortens the accepted chord according
 // to the navigator result and marks the boundary state.
-struct BoundaryNavigator {
+struct BoundaryNavigator : NoSurfaceNormal {
   static constexpr double kBoundaryPush = 0.0;
   inline static int stepCalls           = 0;
 
@@ -263,7 +273,7 @@ struct PushRoundingNavigator {
 // a fixed distance on a chosen navigation call. Counts safety refreshes and
 // navigation calls so tests can assert how many chords were integrated, and
 // records the chords passed to navigation.
-struct FiniteSafetyNavigator {
+struct FiniteSafetyNavigator : NoSurfaceNormal {
   static constexpr double kBoundaryPush        = 1.0e-8;
   static constexpr int kMaxRecordedChords      = 32;
   inline static int safetyCalls                = 0;
@@ -331,7 +341,7 @@ struct NavigationResponse {
 // or a positive move beyond the requested maximum step, is interpreted as "no
 // boundary before the proposed step". This models the VecGeom max-step contract
 // used by the physical-direction probe.
-struct ScriptedNavigator {
+struct ScriptedNavigator : NoSurfaceNormal {
   static constexpr double kBoundaryPush                                     = 1.0e-8;
   static constexpr int kMaxScriptedCalls                                    = 256;
   inline static std::array<NavigationResponse, kMaxScriptedCalls> responses = {};
@@ -1413,15 +1423,17 @@ struct PlaneNavigator {
   inline static double offset       = 0.0;
   inline static bool hasSecondPlane = false; ///< a second plane n2.r = d2 bounds the half-space as well
   inline static vecgeom::Vector3D<double> normal2{1.0, 0.0, 0.0};
-  inline static double offset2 = 0.0;
-  inline static int stepCalls  = 0;
+  inline static double offset2   = 0.0;
+  inline static int stepCalls    = 0;
+  inline static bool normalKnown = true; ///< whether CrossedSurfaceNormal gives the plane's normal
 
-  static void Reset(const vecgeom::Vector3D<double> &n, double d)
+  static void Reset(const vecgeom::Vector3D<double> &n, double d, bool withNormal = true)
   {
     normal         = n;
     offset         = d;
     hasSecondPlane = false;
     stepCalls      = 0;
+    normalKnown    = withNormal;
   }
 
   static void AddPlane(const vecgeom::Vector3D<double> &n, double d)
@@ -1444,6 +1456,17 @@ struct PlaneNavigator {
   static double ComputeSafety(const vecgeom::Vector3D<double> &, const vecgeom::NavigationState &, double)
   {
     return 0.0;
+  }
+
+  // The normal of the plane that the crossing lies on, unless normalKnown is false: the propagator then refines at
+  // the chord fraction.
+  static bool CrossedSurfaceNormal(const vecgeom::Vector3D<double> &crossing, const vecgeom::NavigationState &,
+                                   const vecgeom::NavigationState &, vecgeom::Vector3D<double> &crossedNormal)
+  {
+    const bool second =
+        hasSecondPlane && std::abs(normal2.Dot(crossing) - offset2) < std::abs(normal.Dot(crossing) - offset);
+    crossedNormal = second ? normal2 : normal;
+    return normalKnown;
   }
 
   static double ComputeStepAndNextVolume(const vecgeom::Vector3D<double> &position,
@@ -1487,11 +1510,12 @@ struct PlaneCrossingResult {
 // Propagates from the origin along +x on the circle of RecordingCircularPropagatorDriver (radius 8 mm, bending
 // towards +y) towards the plane n.r = d.
 PlaneCrossingResult CrossPlaneOnCircle(const vecgeom::Vector3D<double> &n, double d, double safeLength,
-                                       int maxIterations, double physicsStep = 10.0, bool startOnBoundary = false)
+                                       int maxIterations, double physicsStep = 10.0, bool startOnBoundary = false,
+                                       bool normalKnown = true)
 {
   using Propagator = fieldPropagatorRungeKutta<DummyField, RecordingCircularPropagatorDriver, double, PlaneNavigator>;
   RecordingCircularPropagatorDriver::Reset();
-  PlaneNavigator::Reset(n, d);
+  PlaneNavigator::Reset(n, d, normalKnown);
 
   PlaneCrossingResult result;
   result.position         = {0.0, 0.0, 0.0};
@@ -1545,21 +1569,21 @@ double DistanceFromCircle(const vecgeom::Vector3D<double> &point)
 
 // Plane normal to the track at the arc length s along that circle, with 2 mm chords and a 20 mm physics step. The
 // chords end at multiples of 2 mm, so the plane is met by the chord over [floor(s / 2) * 2, +2 mm]. A plane at
-// 1.5 mm into a chord is met 3/4 along it, about 0.05 mm from the track; the refined arc then ends about 2 um short
-// of the plane (as the arc up to the chord's crossing fraction is shorter than the arc up to the plane), so the
-// crossing needs a further chord after the refined one.
-PlaneCrossingResult CrossNormalPlaneOnCircle(double s)
+// 1.5 mm into a chord is met 3/4 along it, about 0.05 mm from the track. Without the plane's normal, the refined arc
+// ends about 2 um short of the plane (as the arc up to the chord's crossing fraction is shorter than the arc up to
+// the plane), so the crossing needs a further chord after the refined one.
+PlaneCrossingResult CrossNormalPlaneOnCircle(double s, bool normalKnown = true)
 {
   const double phi = s / kCircleRadius;
   const vecgeom::Vector3D<double> n{std::cos(phi), std::sin(phi), 0.0};
   return CrossPlaneOnCircle(n, n.Dot(CirclePoint(phi)), SafeLengthForArc(2.0), /*maxIterations=*/10,
-                            /*physicsStep=*/20.0);
+                            /*physicsStep=*/20.0, /*startOnBoundary=*/false, normalKnown);
 }
 
 } // namespace
 
 // The plane at 17.5 mm is met on the ninth of ten passes. A refinement there would leave only the tenth pass for the
-// refined arc, which ends short of the plane, and the call would end without a boundary, short of it. A refinement
+// refined arc, which can end short of the plane, and the call would end without a boundary, short of it. A refinement
 // therefore needs two passes left: the crossing is accepted unrefined, on the plane, as without refinement.
 TEST(FieldPropagatorRungeKuttaNavigation, AcceptsUnrefinedCrossingWhenRefinedArcCouldNotReachTheSurface)
 {
@@ -1579,10 +1603,10 @@ TEST(FieldPropagatorRungeKuttaNavigation, AcceptsUnrefinedCrossingWhenRefinedArc
   EXPECT_LT(offTrack, fieldConstants::deltaChord);
 }
 
-// The same plane one chord earlier, at 15.5 mm, is met on the eighth pass. The refinement runs on the ninth pass, its
-// arc ends short of the plane, and the tenth pass meets the plane near the start of its chord, within
-// deltaIntersection of the track.
-TEST(FieldPropagatorRungeKuttaNavigation, RefinedArcEndingShortOfTheSurfaceReachesItWithTheReservedPass)
+// The same plane one chord earlier, at 15.5 mm, is met on the eighth pass, three quarters along the chord. The refined
+// arc is aimed at the plane's crossing with the track, 1.5 mm along the arc, and a few micrometres beyond it
+// (HermiteAimedArc): the refined chord meets the plane near its end, within deltaIntersection of the track.
+TEST(FieldPropagatorRungeKuttaNavigation, AimsTheRefinedArcAtTheSurface)
 {
   constexpr double s = 15.5;
   const vecgeom::Vector3D<double> n{std::cos(s / kCircleRadius), std::sin(s / kCircleRadius), 0.0};
@@ -1591,8 +1615,28 @@ TEST(FieldPropagatorRungeKuttaNavigation, RefinedArcEndingShortOfTheSurfaceReach
 
   EXPECT_TRUE(result.propagated);
   EXPECT_TRUE(result.nextState.IsOnBoundary());
-  EXPECT_EQ(RecordingCircularPropagatorDriver::calls, 10u);
+  ASSERT_EQ(RecordingCircularPropagatorDriver::calls, 9u);
+  EXPECT_GT(RecordingCircularPropagatorDriver::requestedSteps[8], 1.5);
+  EXPECT_LT(RecordingCircularPropagatorDriver::requestedSteps[8], 1.51);
+  EXPECT_NEAR(n.Dot(result.position), n.Dot(CirclePoint(s / kCircleRadius)), 1.0e-10);
+  EXPECT_LE(DistanceFromCircle(result.position), fieldConstants::deltaIntersection);
+}
+
+// Without the plane's normal, the refinement on the ninth pass integrates the arc up to the chord's crossing fraction,
+// which ends short of the plane. The tenth pass, reserved for this, meets the plane near the start of its chord, within
+// deltaIntersection of the track.
+TEST(FieldPropagatorRungeKuttaNavigation, RefinedArcEndingShortOfTheSurfaceReachesItWithTheReservedPass)
+{
+  constexpr double s = 15.5;
+  const vecgeom::Vector3D<double> n{std::cos(s / kCircleRadius), std::sin(s / kCircleRadius), 0.0};
+
+  const auto result = CrossNormalPlaneOnCircle(s, /*normalKnown=*/false);
+
+  EXPECT_TRUE(result.propagated);
+  EXPECT_TRUE(result.nextState.IsOnBoundary());
+  ASSERT_EQ(RecordingCircularPropagatorDriver::calls, 10u);
   EXPECT_EQ(PlaneNavigator::stepCalls, 10);
+  EXPECT_LT(RecordingCircularPropagatorDriver::requestedSteps[8], 1.5);
   EXPECT_NEAR(n.Dot(result.position), n.Dot(CirclePoint(s / kCircleRadius)), 1.0e-10);
   EXPECT_LE(DistanceFromCircle(result.position), fieldConstants::deltaIntersection);
 }
@@ -1941,7 +1985,7 @@ namespace {
 
 // Reports no boundary on the first chord and a boundary at zero distance on the next one, as a chord that starts on a
 // surface does, for example after a refined arc that ended on it.
-struct BoundaryAtZeroDistanceOnSecondChordNavigator {
+struct BoundaryAtZeroDistanceOnSecondChordNavigator : NoSurfaceNormal {
   static constexpr double kBoundaryPush = 1.0e-8;
   inline static int stepCalls           = 0;
 
@@ -2121,7 +2165,7 @@ TEST(FieldPropagatorRungeKuttaNavigation, GrazingCrossingsStayOnThePlaneNearTheT
 }
 
 // Reports a boundary at the middle of every chord.
-struct MidChordNavigator {
+struct MidChordNavigator : NoSurfaceNormal {
   static constexpr double kBoundaryPush = 0.0;
   inline static int stepCalls           = 0;
 

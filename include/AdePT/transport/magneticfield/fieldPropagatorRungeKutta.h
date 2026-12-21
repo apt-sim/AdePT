@@ -104,6 +104,60 @@ protected:
                                                          const vecgeom::Vector3D<double> &chordDir, double chordLen,
                                                          double arcLength);
 
+  template <class Nav, class = void>
+  struct HasCrossedSurfaceNormal : std::false_type {};
+  template <class Nav>
+  struct HasCrossedSurfaceNormal<Nav, std::void_t<decltype(&Nav::CrossedSurfaceNormal)>> : std::true_type {};
+
+  /// @brief Unit normal, in global coordinates, of the surface that a chord crossed at @p crossing
+  /// @details The surface belongs to the daughter entered at the level below the current volume, or to the current
+  /// volume if the track leaves it. A navigator can provide its own CrossedSurfaceNormal with the same arguments, for
+  /// geometries without VecGeom volumes (host tests).
+  /// @param crossing Crossing point on the chord
+  /// @param current_state State of the volume the chord starts in
+  /// @param hit_state State the navigator found at the crossing
+  /// @param[out] normal Unit normal of the crossed surface
+  /// @return False if the solid reports no valid normal, for assemblies and for the surface model
+  static inline __host__ __device__ bool CrossedSurfaceNormal(vecgeom::Vector3D<double> const &crossing,
+                                                              vecgeom::NavigationState const &current_state,
+                                                              vecgeom::NavigationState const &hit_state,
+                                                              vecgeom::Vector3D<double> &normal);
+
+  /// @brief Arc length of the refined arc aimed at the surface crossed by a chord (Hermite aim)
+  /// @details The arc from @p x0 (unit tangent @p t0) to @p x1 (tangent @p t1) of length @p arc is approximated by
+  /// the cubic Hermite curve through its ends, whose error is of order arc^4 curvature^3 and which follows a varying
+  /// field. Newton's method, from the chord's crossing fraction, finds where the curve meets the plane through
+  /// @p crossing with normal @p normal. The aim lies beyond it by a slack that keeps the next chord's crossing error
+  /// within @p target: a chord of length s whose distance from the arc is d, crossing the surface the slack x before
+  /// its end, has the error 4 (x / s) d. The slack is at most half the rest of the arc and a quarter of the predicted
+  /// arc.
+  /// @param chordDistance Distance between the arc and its chord
+  /// @param[out] aimedArc Arc length to integrate next
+  /// @return False if the curve does not meet the plane inside the arc
+  static inline __host__ __device__ bool HermiteAimedArc(
+      vecgeom::Vector3D<double> const &x0, vecgeom::Vector3D<double> const &t0, vecgeom::Vector3D<double> const &x1,
+      vecgeom::Vector3D<double> const &t1, double arc, vecgeom::Vector3D<double> const &crossing,
+      vecgeom::Vector3D<double> const &normal, double fraction, double chordDistance, double target, double &aimedArc);
+
+  /// @brief Tangent length of the cubic Hermite curve that follows a circular arc of length @p arc to sixth order in
+  /// the turning angle theta between @p t0 and @p t1: arc * 4 tan(theta / 4) / theta (with tangents of length arc, the
+  /// error would be of fourth order)
+  static inline __host__ __device__ double HermiteTangentLength(vecgeom::Vector3D<double> const &t0,
+                                                                vecgeom::Vector3D<double> const &t1, double arc);
+
+  /// @brief Derivative dx/du of the cubic Hermite curve through (x0, h t0) and (x1, h t1), u in [0, 1]
+  static inline __host__ __device__ vecgeom::Vector3D<double> HermiteDerivative(vecgeom::Vector3D<double> const &x0,
+                                                                                vecgeom::Vector3D<double> const &t0,
+                                                                                vecgeom::Vector3D<double> const &x1,
+                                                                                vecgeom::Vector3D<double> const &t1,
+                                                                                double h, double u);
+
+  /// @brief Length of the cubic Hermite curve from u = 0 to @p u (3-point Gauss-Legendre)
+  static inline __host__ __device__ double HermiteLength(vecgeom::Vector3D<double> const &x0,
+                                                         vecgeom::Vector3D<double> const &t0,
+                                                         vecgeom::Vector3D<double> const &x1,
+                                                         vecgeom::Vector3D<double> const &t1, double h, double u);
+
   static constexpr unsigned int fMaxTrials = 100;
   static constexpr unsigned int Nvar       = 6; // For position (3) and momentum (3) -- invariant
   // Cannot change the energy (or momentum magnitude) -- currently usable only for pure magnetic fields
@@ -143,6 +197,104 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   const double tanHalfStart = startDirection.Cross(chordDir).Mag() / (1. + cosStart);
   const double tanHalfEnd   = endDirection.Cross(chordDir).Mag() / (1. + cosEnd);
   return 0.5 * chordLen * vecgeom::Max(tanHalfStart, tanHalfEnd);
+}
+
+template <class Field_t, class RkDriver_t, typename Real_t, class Navigator_t>
+inline __host__ __device__ bool fieldPropagatorRungeKutta<
+    Field_t, RkDriver_t, Real_t, Navigator_t>::CrossedSurfaceNormal(vecgeom::Vector3D<double> const &crossing,
+                                                                    vecgeom::NavigationState const &current_state,
+                                                                    vecgeom::NavigationState const &hit_state,
+                                                                    vecgeom::Vector3D<double> &normal)
+{
+  if constexpr (HasCrossedSurfaceNormal<Navigator_t>::value) {
+    return Navigator_t::CrossedSurfaceNormal(crossing, current_state, hit_state, normal);
+  } else {
+#ifdef ADEPT_USE_SURF
+    (void)crossing, (void)current_state, (void)hit_state, (void)normal;
+    return false;
+#else
+    const int level     = current_state.GetLevel();
+    const bool entering = hit_state.GetLevel() > level && hit_state.At(level) == current_state.Top();
+    vecgeom::Transformation3D m;
+    vecgeom::VPlacedVolume const *owner;
+    if (entering) {
+      owner = hit_state.At(level + 1);
+      hit_state.TopMatrix(level + 1, m);
+    } else {
+      owner = current_state.Top();
+      current_state.TopMatrix(m);
+    }
+    if (owner == nullptr || owner->IsAssembly()) return false;
+    vecgeom::Vector3D<double> localNormal;
+    const bool valid  = owner->GetUnplacedVolume()->Normal(m.Transform(crossing), localNormal);
+    normal            = m.InverseTransformDirection(localNormal);
+    const double mag2 = normal.Mag2();
+    if (!valid || !(mag2 > 0.)) return false;
+    normal *= 1. / sqrt(mag2);
+    return true;
+#endif
+  }
+}
+
+template <class Field_t, class RkDriver_t, typename Real_t, class Navigator_t>
+inline __host__ __device__ double fieldPropagatorRungeKutta<
+    Field_t, RkDriver_t, Real_t, Navigator_t>::HermiteTangentLength(vecgeom::Vector3D<double> const &t0,
+                                                                    vecgeom::Vector3D<double> const &t1, double arc)
+{
+  const double theta = 2. * asin(vecgeom::Min(0.5 * (t1 - t0).Mag(), 1.));
+  return theta > 1.e-6 ? arc * 4. * tan(0.25 * theta) / theta : arc;
+}
+
+template <class Field_t, class RkDriver_t, typename Real_t, class Navigator_t>
+inline __host__ __device__ vecgeom::Vector3D<double> fieldPropagatorRungeKutta<
+    Field_t, RkDriver_t, Real_t, Navigator_t>::HermiteDerivative(vecgeom::Vector3D<double> const &x0,
+                                                                 vecgeom::Vector3D<double> const &t0,
+                                                                 vecgeom::Vector3D<double> const &x1,
+                                                                 vecgeom::Vector3D<double> const &t1, double h,
+                                                                 double u)
+{
+  const double u2 = u * u;
+  return (6 * u2 - 6 * u) * (x0 - x1) + (3 * u2 - 4 * u + 1) * h * t0 + (3 * u2 - 2 * u) * h * t1;
+}
+
+template <class Field_t, class RkDriver_t, typename Real_t, class Navigator_t>
+inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t, Real_t, Navigator_t>::HermiteLength(
+    vecgeom::Vector3D<double> const &x0, vecgeom::Vector3D<double> const &t0, vecgeom::Vector3D<double> const &x1,
+    vecgeom::Vector3D<double> const &t1, double h, double u)
+{
+  constexpr double kGaussNode = 0.7745966692414834, kW0 = 8. / 9., kW1 = 5. / 9.;
+  const double half = 0.5 * u;
+  return half * (kW0 * HermiteDerivative(x0, t0, x1, t1, h, half).Mag() +
+                 kW1 * (HermiteDerivative(x0, t0, x1, t1, h, half * (1. - kGaussNode)).Mag() +
+                        HermiteDerivative(x0, t0, x1, t1, h, half * (1. + kGaussNode)).Mag()));
+}
+
+template <class Field_t, class RkDriver_t, typename Real_t, class Navigator_t>
+inline __host__ __device__ bool fieldPropagatorRungeKutta<Field_t, RkDriver_t, Real_t, Navigator_t>::HermiteAimedArc(
+    vecgeom::Vector3D<double> const &x0, vecgeom::Vector3D<double> const &t0, vecgeom::Vector3D<double> const &x1,
+    vecgeom::Vector3D<double> const &t1, double arc, vecgeom::Vector3D<double> const &crossing,
+    vecgeom::Vector3D<double> const &normal, double fraction, double chordDistance, double target, double &aimedArc)
+{
+  const double h  = HermiteTangentLength(t0, t1, arc);
+  const double a0 = normal.Dot(x0 - crossing), a1 = h * normal.Dot(t0);
+  const double a2 = normal.Dot(x1 - crossing), a3 = h * normal.Dot(t1);
+  double u = fraction;
+  for (int i = 0; i < 4; ++i) {
+    const double u2 = u * u, u3 = u2 * u;
+    const double g  = (2 * u3 - 3 * u2 + 1) * a0 + (u3 - 2 * u2 + u) * a1 + (3 * u2 - 2 * u3) * a2 + (u3 - u2) * a3;
+    const double dg = (6 * u2 - 6 * u) * a0 + (3 * u2 - 4 * u + 1) * a1 + (6 * u - 6 * u2) * a2 + (3 * u2 - 2 * u) * a3;
+    if (!(fabs(dg) > 0.)) return false;
+    u -= g / dg;
+    if (!(u > 0. && u < 1.)) return false;
+  }
+  const double predicted = HermiteLength(x0, t0, x1, t1, h, u);
+  if (!(predicted > 0. && predicted < arc)) return false;
+  // The next chord, of the predicted arc, lies chordDistance (predicted / arc)^2 from it.
+  const double ratio        = predicted / arc;
+  const double nextDistance = chordDistance * ratio * ratio;
+  const double slack        = target * predicted / (8. * nextDistance + 1.e-300);
+  aimedArc                  = vecgeom::Min(predicted + vecgeom::Min(slack, 0.5 * (arc - predicted)), 1.25 * predicted);
+  return true;
 }
 
 // Determine the step along curved trajectory for charged particles in a field.
@@ -490,20 +642,29 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       // The chord meets the surface at the fraction f of its length. There, a circular arc lies 4 f (1 - f) times
       // the chord distance away from the chord, which estimates how far the crossing point found on the chord is
       // from the track. As in Geant4, the crossing is accepted within deltaIntersection. Otherwise the arc is
-      // integrated again from the same start up to the same fraction of its length, so that the next chord ends close
-      // to the surface. That chord meets the surface closer to its end, where f (1 - f) is smaller, or it ends short of
-      // the surface, and the next chord then meets the surface near its start. A refinement therefore starts only while
+      // integrated again from the same start, shorter, so that its chord ends close to the surface (a refinement): its
+      // length is aimed at the surface (HermiteAimedArc), or, where the aim does not apply, set by the chord fraction.
+      // That chord meets the surface close to its end, where f (1 - f) is small, or it ends short of the surface, and
+      // the next chord then meets the surface near its start. A refinement therefore starts only while
       // the iteration limit leaves two more passes, for the refined arc and for the chord after it; otherwise a refined
       // arc ending short of the surface would end the call there, without a boundary. It also starts at most
       // kMaxCrossingRefinements times per call, and only while the refined arc is longer than kBoundaryAmbiguity.
       // When a limit stops the refinement, the crossing on the chord is accepted even if its estimated distance from
       // the track is above deltaIntersection. This happens mostly at shallow crossings, where a refinement gains less.
       const double intersectionError    = 4. * fraction * (1. - fraction) * chordDistance;
-      const double refinedArc           = fraction * double(arcAdvanced);
+      double refinedArc                 = fraction * double(arcAdvanced);
       const bool firstChordFromBoundary = stepDone == 0 && current_state.IsOnBoundary();
 
       if (intersectionError > fieldConstants::deltaIntersection && chordIters + 2 < max_iterations &&
           crossingRefinements < kMaxCrossingRefinements && refinedArc > kBoundaryAmbiguity) {
+        const vecgeom::Vector3D<double> crossing = position + move * chordDir;
+        vecgeom::Vector3D<double> normal;
+        double aimedArc;
+        if (CrossedSurfaceNormal(crossing, current_state, next_state, normal) &&
+            HermiteAimedArc(position, direction, endPosition, endDirection, double(arcAdvanced), crossing, normal,
+                            fraction, chordDistance, fieldConstants::deltaIntersection, aimedArc) &&
+            aimedArc > kBoundaryAmbiguity)
+          refinedArc = aimedArc;
         // Kept, with firstChordHint, to integrate this chord again exactly as now, should a refined chord meet another
         // surface (see above).
         if (crossingRefinements == 0 && firstChordFromBoundary) firstChordArc = safeArc;
