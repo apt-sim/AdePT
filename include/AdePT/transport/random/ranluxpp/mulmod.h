@@ -126,6 +126,65 @@ __host__ __device__ static void multiply9x9(const uint64_t *in1, const uint64_t 
   }
 }
 
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+/// Multiply two 576 bit numbers like multiply9x9, row by row in a loop that stays rolled, for a small code footprint
+/// on the device
+///
+/// \param[in] in1 first factor as 9 numbers of 64 bits each
+/// \param[in] in2 second factor as 9 numbers of 64 bits each
+/// \param[out] out result with 18 numbers of 64 bits each
+///
+/// The fully unrolled multiply9x9 is about half of the machine code of RanluxppEngineImpl::Advance(). On the GPU,
+/// fetching that straight-line code costs more than the arithmetic, so this version multiplies row by row: each pass of
+/// a rolled loop adds in1 times one limb of in2 to a running sum. A limb product plus a limb of the running sum plus
+/// the carry fits into 128 bits, because (2^64 - 1)^2 + 2 (2^64 - 1) = 2^128 - 1, so each step is one 128-bit
+/// multiply-add and the compiler handles the carries inside it: no carry needs a comparison. The array queue hands out
+/// the limbs of in2 at its front and takes the finished low limbs of the product at its back, so every array index in
+/// the loop body is a compile-time constant and all arrays stay in registers. The result is bitwise identical to
+/// multiply9x9.
+__device__ static __forceinline__ void multiply9x9_by_rows(const uint64_t *in1, const uint64_t *in2, uint64_t *out)
+{
+  DISABLE_PEDANTIC_WARNINGS
+  using uint128 = unsigned __int128;
+  ENABLE_PEDANTIC_WARNINGS
+
+  uint64_t queue[9];      // front: the limbs of in2 not used yet; back: the finished limbs of the product
+  uint64_t runningSum[9]; // sum of the rows so far, without its finished limbs
+#pragma unroll
+  for (int i = 0; i < 9; i++) {
+    queue[i]      = in2[i];
+    runningSum[i] = 0;
+  }
+  // One pass per limb of in2: runningSum + in1 * in2Limb. Its lowest limb is finished and goes to the back of the
+  // queue; the rest, one limb lower, is the new running sum.
+#pragma unroll 1
+  for (int row = 0; row < 9; row++) {
+    const uint64_t in2Limb      = queue[0];
+    uint128 sum                 = static_cast<uint128>(in1[0]) * in2Limb + runningSum[0];
+    const uint64_t finishedLimb = static_cast<uint64_t>(sum);
+    uint64_t carry              = static_cast<uint64_t>(sum >> 64);
+#pragma unroll
+    for (int j = 1; j < 9; j++) {
+      sum               = static_cast<uint128>(in1[j]) * in2Limb + runningSum[j] + carry;
+      runningSum[j - 1] = static_cast<uint64_t>(sum);
+      carry             = static_cast<uint64_t>(sum >> 64);
+    }
+    runningSum[8] = carry;
+#pragma unroll
+    for (int k = 0; k < 8; k++) {
+      queue[k] = queue[k + 1];
+    }
+    queue[8] = finishedLimb;
+  }
+  // queue now holds the low 576 bits of the product, runningSum the high 576 bits.
+#pragma unroll
+  for (int i = 0; i < 9; i++) {
+    out[i]     = queue[i];
+    out[i + 9] = runningSum[i];
+  }
+}
+#endif
+
 /// Compute a value congruent to mul modulo m less than 2 ** 576
 ///
 /// \param[in] mul product from multiply9x9 with 18 numbers of 64 bits each
@@ -210,7 +269,11 @@ __host__ __device__ static void mod_m(const uint64_t *mul, uint64_t *out)
 __host__ __device__ static void mulmod(const uint64_t *in1, uint64_t *inout)
 {
   uint64_t mul[2 * 9] = {0};
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+  multiply9x9_by_rows(in1, inout, mul);
+#else
   multiply9x9(in1, inout, mul);
+#endif
   mod_m(mul, inout);
 }
 
