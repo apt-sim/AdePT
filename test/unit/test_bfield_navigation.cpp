@@ -166,9 +166,12 @@ struct SCurvePropagatorDriver {
     return sum * dx / 3.0;
   }
 
+  inline static unsigned int calls = 0;
+
   static double Advance(vecgeom::Vector3D<double> &position, vecgeom::Vector3D<double> &momentum, int, double step,
                         const DummyField &, double[kNvar], double &lastGoodStep, unsigned int, int)
   {
+    ++calls;
     // The x where the arc length from the current point reaches the step, by bisection
     const double x0 = position[0];
     double lo = x0, hi = x0 + step;
@@ -1484,7 +1487,8 @@ TEST(FieldPropagatorRungeKuttaNavigation, ChordsOfTrackEnteringStrongerFieldStay
 namespace {
 
 // Navigator for the half-space n.r < d, whose boundary is the plane n.r = d. Steps are exact, so the crossing found
-// on a chord is the chord's true intersection with the plane. The safety is zero, so every chord is navigated.
+// on a chord is the chord's true intersection with the plane. The safety is zero unless exactSafety is set, so every
+// chord is navigated.
 struct PlaneNavigator {
   static constexpr double kBoundaryPush = 1.0e-8;
   inline static vecgeom::Vector3D<double> normal{1.0, 0.0, 0.0};
@@ -1493,7 +1497,8 @@ struct PlaneNavigator {
   inline static vecgeom::Vector3D<double> normal2{1.0, 0.0, 0.0};
   inline static double offset2   = 0.0;
   inline static int stepCalls    = 0;
-  inline static bool normalKnown = true; ///< whether CrossedSurfaceNormal gives the plane's normal
+  inline static bool normalKnown = true;  ///< whether CrossedSurfaceNormal gives the plane's normal
+  inline static bool exactSafety = false; ///< whether ComputeSafety gives the distance to the planes
 
   static void Reset(const vecgeom::Vector3D<double> &n, double d, bool withNormal = true)
   {
@@ -1502,6 +1507,7 @@ struct PlaneNavigator {
     hasSecondPlane = false;
     stepCalls      = 0;
     normalKnown    = withNormal;
+    exactSafety    = false;
   }
 
   static void AddPlane(const vecgeom::Vector3D<double> &n, double d)
@@ -1521,9 +1527,12 @@ struct PlaneNavigator {
     return (distance >= 0.0 && distance < step) ? distance : -1.0;
   }
 
-  static double ComputeSafety(const vecgeom::Vector3D<double> &, const vecgeom::NavigationState &, double)
+  static double ComputeSafety(const vecgeom::Vector3D<double> &position, const vecgeom::NavigationState &, double)
   {
-    return 0.0;
+    if (!exactSafety) return 0.0;
+    double safety = offset - normal.Dot(position);
+    if (hasSecondPlane) safety = std::min(safety, offset2 - normal2.Dot(position));
+    return std::max(safety, 0.0);
   }
 
   // The normal of the plane that the crossing lies on, unless normalKnown is false: the propagator then refines at
@@ -1714,11 +1723,13 @@ namespace {
 // Propagates from the origin along +x on the circle of TightCircularPropagatorDriver (bending towards +y) towards the
 // plane n.r = d, with 10 iterations.
 PlaneCrossingResult CrossPlaneOnTightCircle(double radius, const vecgeom::Vector3D<double> &n, double d,
-                                            double physicsStep, double safeLength, bool normalKnown)
+                                            double physicsStep, double safeLength, bool normalKnown,
+                                            bool exactSafety = false)
 {
   using Propagator = fieldPropagatorRungeKutta<DummyField, TightCircularPropagatorDriver, double, PlaneNavigator>;
   TightCircularPropagatorDriver::Reset(radius);
   PlaneNavigator::Reset(n, d, normalKnown);
+  PlaneNavigator::exactSafety = exactSafety;
 
   PlaneCrossingResult result;
   result.position         = {0.0, 0.0, 0.0};
@@ -1737,13 +1748,12 @@ PlaneCrossingResult CrossPlaneOnTightCircle(double radius, const vecgeom::Vector
 } // namespace
 
 // A large-angle chord: the first arc, 0.566 mm on a circle of radius 0.2 mm, turns by 162 degrees, and its chord meets
-// the plane cos(2.84) x + sin(2.84) y = 0.052 mm, which the track crosses at 0.561 mm, just before the arc's end. The
-// Hermite curve of so large an arc is coarse: the aim lands a few micrometres past the crossing, and its chord fails
-// the crossing check. Aimed again, every later arc from the same start would land there as well, and the refinements
-// would run out with the crossing 25 um off the track and a step length of 0.369 mm. Only one refinement per call is
-// aimed, and it does not count against kMaxCrossingRefinements: after it, the chord fraction shortens the arc as
-// without the aim, which costs one pass more than without the plane's normal.
-TEST(FieldPropagatorRungeKuttaNavigation, RefinesAtTheChordFractionAfterAMissedAim)
+// the plane cos(2.84) x + sin(2.84) y = 0.052 mm, which the track crosses at 0.561 mm, just before the arc's end, on
+// its way back: it leaves its start away from the plane. The Hermite curve of so large an arc is coarse, and an aim
+// landed a few micrometres past the crossing. As the track leaves its start away from the plane, the curve's distance
+// from the plane is not monotonic, and no refinement is aimed: the chord fraction refines the arc exactly as without
+// the plane's normal, and the crossing is found within deltaIntersection of the track.
+TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimWhereTheTrackLeavesItsStartAwayFromThePlane)
 {
   constexpr double radius = 0.2;
   const vecgeom::Vector3D<double> n{std::cos(2.84), std::sin(2.84), 0.0};
@@ -1777,7 +1787,8 @@ TEST(FieldPropagatorRungeKuttaNavigation, RefinesAtTheChordFractionAfterAMissedA
               fieldConstants::deltaIntersection);
     EXPECT_NEAR(result.moved, crossingArc, fieldConstants::deltaIntersection);
   }
-  EXPECT_LE(callsWith, callsWithout + 1);
+  EXPECT_EQ(callsWith, callsWithout);
+  EXPECT_EQ(withAim.moved, withoutAim.moved);
 }
 
 // The step length to a crossing is the arc length, not the distance along the chord. On a circle of radius 1 mm, the
@@ -1809,16 +1820,17 @@ TEST(FieldPropagatorRungeKuttaNavigation, ReturnsTheArcLengthToAnAimedCrossing)
 
 // A track whose bending reverses: its first arc, 1.005 mm, crosses the plane y = 0.01148 mm three times, at x = 0.05,
 // 0.7 and 0.82 mm, and its chord meets the plane once. The Hermite curve of the arc crosses the plane three times as
-// well. An arc aimed at a later crossing would end between the second and the third, on the same side of the plane as
-// the start, and the track would move there without a boundary, through the volume beyond the plane. The aim is used
-// only where the curve crosses the plane once; here the refinement uses the chord fraction, and the step ends at the
-// first crossing.
-TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimWhereTheCurveCrossesThePlaneMoreThanOnce)
+// well. Newton's method from the chord's crossing fraction finds the last crossing, and an arc aimed there would end
+// past it, with a chord meeting the plane there: the track would move through the volume beyond the plane without
+// entering it. As the curve's distance from the plane is not monotonic, its refinement is not aimed: the chord
+// fraction refines the arc, and the step ends at the first crossing.
+TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimWhereTheCurveCrossesThePlaneThreeTimes)
 {
   using Propagator = fieldPropagatorRungeKutta<DummyField, SCurvePropagatorDriver, double, PlaneNavigator>;
   const vecgeom::Vector3D<double> n{0.0, 1.0, 0.0};
   constexpr double d = 0.01148;
   PlaneNavigator::Reset(n, d, /*withNormal=*/true);
+  SCurvePropagatorDriver::calls = 0;
 
   vecgeom::Vector3D<double> position{0.0, 0.0, 0.0};
   vecgeom::Vector3D<double> direction = vecgeom::Vector3D<double>{1.0, 0.26, 0.0}.Unit();
@@ -1840,6 +1852,267 @@ TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimWhereTheCurveCrossesThePlane
   // deltaIntersection of the track lies within about 5 deltaIntersection of it along x
   EXPECT_NEAR(position[0], 0.05, 5.0 * fieldConstants::deltaIntersection);
   EXPECT_NEAR(moved, SCurvePropagatorDriver::ArcLength(0.0, 0.05), 5.0 * fieldConstants::deltaIntersection);
+  // The first arc and three refinements (an aim at the first crossing would need one)
+  EXPECT_EQ(SCurvePropagatorDriver::calls, 4u);
+}
+
+// The same track towards the plane y = 0.005 mm, which it crosses once, at x = 0.0202 mm, as its lowest point after the
+// bend, at x = 0.77 mm, lies above the plane at y = 0.0105 mm. The Hermite curve of the first arc turns twice as well,
+// and crosses the plane once. Its distance from the plane is not monotonic, so the first refinement is not aimed: the
+// chord fraction refines the arc. The refined arc approaches the plane monotonically, and its refinement is aimed.
+TEST(FieldPropagatorRungeKuttaNavigation, AimsOnlyAtArcsThatApproachThePlaneMonotonically)
+{
+  using Propagator = fieldPropagatorRungeKutta<DummyField, SCurvePropagatorDriver, double, PlaneNavigator>;
+  const vecgeom::Vector3D<double> n{0.0, 1.0, 0.0};
+  constexpr double d = 0.005;
+  // The crossing, by bisection
+  double lo = 0.0, hi = 0.3;
+  for (int i = 0; i < 100; ++i) {
+    const double mid                               = 0.5 * (lo + hi);
+    (SCurvePropagatorDriver::Y(mid) < d ? lo : hi) = mid;
+  }
+  const double crossingX = 0.5 * (lo + hi);
+
+  for (const bool normalKnown : {false, true}) {
+    PlaneNavigator::Reset(n, d, normalKnown);
+    SCurvePropagatorDriver::calls       = 0;
+    vecgeom::Vector3D<double> position  = {0.0, 0.0, 0.0};
+    vecgeom::Vector3D<double> direction = vecgeom::Vector3D<double>{1.0, 0.26, 0.0}.Unit();
+    const auto currentState             = MakeState(kParentNavIndex, false);
+    vecgeom::NavigationState nextState;
+    long hitSurfaceIndex = -1;
+    bool propagated      = false;
+    int itersDone        = 0;
+    SafetyCache safetyCache;
+    safetyCache.Refresh(position, 0.0);
+    const double moved = Propagator::ComputeStepAndNextVolume(
+        DummyField{}, 10.0, 1.0, 1, /*physicsStep=*/1.004609, /*safeLength=*/0.662669, position, direction,
+        currentState, nextState, hitSurfaceIndex, propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
+
+    EXPECT_TRUE(propagated);
+    EXPECT_TRUE(nextState.IsOnBoundary());
+    EXPECT_NEAR(position[1], d, 1.0e-10);
+    EXPECT_NEAR(position[0], crossingX, 5.0 * fieldConstants::deltaIntersection);
+    EXPECT_NEAR(moved, SCurvePropagatorDriver::ArcLength(0.0, crossingX), 5.0 * fieldConstants::deltaIntersection);
+    if (normalKnown) {
+      // The first arc, its refinement at the chord fraction and the aimed one (an aim at the first arc would need one
+      // refinement)
+      EXPECT_EQ(SCurvePropagatorDriver::calls, 3u);
+    }
+  }
+}
+
+// A layer 37 um thick between two parallel planes, and the track on the circle of radius 8 mm. It starts inside the
+// layer, heads towards its near face A and leaves through it after 0.16 mm. It comes back through A at 2.40 mm and
+// leaves through the far face B at 2.64 mm. Its first arc, 2.8 mm, ends beyond B, and its chord crosses B only. The
+// track leaves its start away from B: an aim at B would end the step on B, 2.5 mm past the exit through A, with the
+// track outside the layer in between. As the curve's distance from B is not monotonic, the refinement is not aimed:
+// the chord fraction refines the arc to 0.88 mm, which ends outside A. Its chord meets A, which the track heads
+// towards, the next refinement is aimed at A, and the step ends where the track leaves through A.
+TEST(FieldPropagatorRungeKuttaNavigation, LeavesAThinLayerThroughTheFaceThatItsChordDoesNotCross)
+{
+  constexpr double kExitA = 0.02, kReentryA = 0.30, kExitB = 0.33; // turning angles on the circle
+  const auto a = CirclePoint(kExitA), b = CirclePoint(kReentryA);
+  // Unit normal of A, pointing out of the layer and away from the circle's centre
+  vecgeom::Vector3D<double> nA{b[1] - a[1], a[0] - b[0], 0.0};
+  nA = nA.Unit();
+  if (nA[1] > 0.0) nA = -1.0 * nA;
+  const double dA = nA.Dot(a), dB = nA.Dot(CirclePoint(kExitB));
+  ASSERT_LT(dB, 0.0); // the start, at the origin, lies inside the layer, dB < nA.r < dA
+  ASSERT_GT(dA, 0.0);
+
+  using Propagator = fieldPropagatorRungeKutta<DummyField, RecordingCircularPropagatorDriver, double, PlaneNavigator>;
+  RecordingCircularPropagatorDriver::Reset();
+  PlaneNavigator::Reset(nA, dA, /*withNormal=*/true);
+  PlaneNavigator::AddPlane(-1.0 * nA, -dB);
+  vecgeom::Vector3D<double> position{0.0, 0.0, 0.0};
+  vecgeom::Vector3D<double> direction{1.0, 0.0, 0.0};
+  const auto currentState = MakeState(kParentNavIndex, false);
+  vecgeom::NavigationState nextState;
+  long hitSurfaceIndex = -1;
+  bool propagated      = false;
+  int itersDone        = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(position, 0.0);
+  const double moved = Propagator::ComputeStepAndNextVolume(
+      DummyField{}, 10.0, 1.0, 1, /*physicsStep=*/20.0, SafeLengthForArc(2.8), position, direction, currentState,
+      nextState, hitSurfaceIndex, propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
+
+  EXPECT_TRUE(propagated);
+  EXPECT_TRUE(nextState.IsOnBoundary());
+  EXPECT_NEAR(nA.Dot(position), dA, 1.0e-10);
+  EXPECT_LE(DistanceFromCircle(position), fieldConstants::deltaIntersection);
+  EXPECT_NEAR(moved, kExitA * kCircleRadius, 5.0 * fieldConstants::deltaIntersection);
+}
+
+// The track on a circle of radius 0.2 mm starts 10 um from the plane, leaves it, and turns back to cross it after
+// 0.384 mm. Its first arc, 0.566 mm, turns by 162 degrees, and its chord meets the plane 5 % along. As the track leaves
+// its start away from the plane, the curve's distance from the plane is not monotonic, and the refinement is not
+// aimed: the chord fraction refines the arc to 0.031 mm, which ends short of the plane. The next arc ends where the
+// first did; its chord meets the plane 16 % along, with the track again heading away from it, and this refinement is
+// not aimed either, although the navigator gives the exact safety, the distance to the plane. With the plane's normal,
+// the call runs exactly as without it.
+TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimWhereTheTrackTurnsBackToThePlaneItLeft)
+{
+  constexpr double radius = 0.2, beta = 2.5, d = 0.01;
+  const vecgeom::Vector3D<double> n{std::cos(beta), std::sin(beta), 0.0};
+
+  const auto withoutAim           = CrossPlaneOnTightCircle(radius, n, d, 1.0, 0.316227766, /*normalKnown=*/false,
+                                                            /*exactSafety=*/true);
+  const unsigned int callsWithout = TightCircularPropagatorDriver::calls;
+  const auto withAim              = CrossPlaneOnTightCircle(radius, n, d, 1.0, 0.316227766, /*normalKnown=*/true,
+                                                            /*exactSafety=*/true);
+  const unsigned int callsWith    = TightCircularPropagatorDriver::calls;
+
+  EXPECT_TRUE(withAim.propagated);
+  EXPECT_TRUE(withAim.nextState.IsOnBoundary());
+  EXPECT_NEAR(n.Dot(withAim.position), d, 1.0e-10);
+  // The first refinement, at the chord fraction 0.054 of the first arc
+  EXPECT_NEAR(TightCircularPropagatorDriver::requestedSteps[1], 0.0543 * 0.565685, 1.0e-4);
+  EXPECT_EQ(callsWith, callsWithout);
+  EXPECT_EQ(withAim.moved, withoutAim.moved);
+  EXPECT_EQ((withAim.position - withoutAim.position).Mag(), 0.0);
+}
+
+// A crossing in the middle of an arc of 0.6 mm on a circle of radius 1 mm, by a plane whose normal makes 0.4725 rad
+// with the track there. The chord's crossing fraction is close to the curve's, and Newton's method converges in its
+// first step. A further step only adds rounding errors. When one of them left the bracket of the crossing, it was
+// replaced by the middle of the bracket, and the aim ended 8 um short of the plane, which cost three more arcs.
+// Newton's method stops once it has converged, and the aimed arc is accepted.
+TEST(FieldPropagatorRungeKuttaNavigation, StopsNewtonsMethodOnceTheAimHasConverged)
+{
+  constexpr double radius = 1.0, arc = 0.6, crossingArc = 0.3, angle = 0.4725;
+  constexpr double phi = crossingArc / radius;
+  const vecgeom::Vector3D<double> t{std::cos(phi), std::sin(phi), 0.0};
+  const vecgeom::Vector3D<double> n{t[0] * std::cos(angle) - t[1] * std::sin(angle),
+                                    t[0] * std::sin(angle) + t[1] * std::cos(angle), 0.0};
+  const double d = n.Dot(vecgeom::Vector3D<double>{radius * std::sin(phi), radius * (1.0 - std::cos(phi)), 0.0});
+
+  // The physics step is the arc, which the safe length does not limit.
+  const auto result = CrossPlaneOnTightCircle(radius, n, d, arc, 10.0, /*normalKnown=*/true);
+
+  EXPECT_TRUE(result.propagated);
+  EXPECT_TRUE(result.nextState.IsOnBoundary());
+  EXPECT_NEAR(n.Dot(result.position), d, 1.0e-10);
+  EXPECT_LE(std::abs((result.position - vecgeom::Vector3D<double>{0.0, radius, 0.0}).Length() - radius),
+            fieldConstants::deltaIntersection);
+  EXPECT_NEAR(result.moved, crossingArc, fieldConstants::deltaIntersection);
+  // The first arc and the aimed one, which is accepted
+  EXPECT_EQ(TightCircularPropagatorDriver::calls, 2u);
+}
+
+namespace {
+
+// Navigator for the outside of a sphere, the sphere being the daughter. Steps are exact, and the normal at a crossing
+// is the sphere's. The safety is zero, so every chord is navigated.
+struct SphereNavigator {
+  static constexpr double kBoundaryPush = 1.0e-8;
+  inline static vecgeom::Vector3D<double> center{0.0, 0.0, 0.0};
+  inline static double radius = 1.0;
+
+  static void Reset(const vecgeom::Vector3D<double> &c, double r)
+  {
+    center = c;
+    radius = r;
+  }
+
+  static double ComputeSafety(const vecgeom::Vector3D<double> &, const vecgeom::NavigationState &, double)
+  {
+    return 0.0;
+  }
+
+  static bool CrossedSurfaceNormal(const vecgeom::Vector3D<double> &crossing, const vecgeom::NavigationState &,
+                                   const vecgeom::NavigationState &, vecgeom::Vector3D<double> &crossedNormal)
+  {
+    crossedNormal = (crossing - center).Unit();
+    return true;
+  }
+
+  static double ComputeStepAndNextVolume(const vecgeom::Vector3D<double> &position,
+                                         const vecgeom::Vector3D<double> &direction, double step,
+                                         const vecgeom::NavigationState &currentState,
+                                         vecgeom::NavigationState &nextState)
+  {
+    // Entry into the sphere along the ray: |position + t direction - center| = radius
+    const vecgeom::Vector3D<double> rel = position - center;
+    const double b = rel.Dot(direction), c = rel.Mag2() - radius * radius;
+    const double discriminant = b * b - c;
+    if (c > 0.0 && b < 0.0 && discriminant > 0.0) {
+      const double distance = -b - std::sqrt(discriminant);
+      if (distance < step) {
+        nextState = MakeState(kDaughterNavIndex, true);
+        return distance;
+      }
+    }
+    currentState.CopyTo(&nextState);
+    nextState.SetBoundaryState(false);
+    return step + 1.0;
+  }
+
+  static double ComputeStepAndNextVolume(const vecgeom::Vector3D<double> &position,
+                                         const vecgeom::Vector3D<double> &direction, double step,
+                                         const vecgeom::NavigationState &currentState,
+                                         vecgeom::NavigationState &nextState, long &hitSurfaceIndex)
+  {
+    hitSurfaceIndex = 0;
+    return ComputeStepAndNextVolume(position, direction, step, currentState, nextState);
+  }
+};
+
+} // namespace
+
+// A small sphere, radius 0.075 mm, centred 0.038 mm inside a circle of radius 1 mm: the track enters it after 1.018 mm.
+// The first arc, 1.265 mm, has its chord meet the sphere. The aim targets the plane tangent to the sphere where the
+// chord meets it, which the track crosses after only 0.775 mm, so the aimed arc ends 0.24 mm short of the sphere, and
+// its chord meets no surface. A full-sized arc from there, 1.265 mm again, would have a chord passing the sphere, and
+// the step would end without a boundary, the track having passed through the sphere. The arc after the aimed one ends
+// where the first arc ended instead, and its chord meets the sphere.
+TEST(FieldPropagatorRungeKuttaNavigation, KeepsTheCrossingOfACurvedSurfaceAfterAnAimEndingShortOfIt)
+{
+  using Propagator = fieldPropagatorRungeKutta<DummyField, TightCircularPropagatorDriver, double, SphereNavigator>;
+  const vecgeom::Vector3D<double> center{0.85, 0.55, 0.0};
+  constexpr double sphereRadius = 0.075;
+  TightCircularPropagatorDriver::Reset(1.0);
+  SphereNavigator::Reset(center, sphereRadius);
+  const auto circlePoint = [](double s) { return vecgeom::Vector3D<double>{std::sin(s), 1.0 - std::cos(s), 0.0}; };
+  // Arc length to the track's entry into the sphere, by bisection
+  double lo = 0.0, hi = 1.0e-3;
+  while ((circlePoint(hi) - center).Length() > sphereRadius) {
+    lo = hi;
+    hi += 1.0e-3;
+  }
+  for (int i = 0; i < 100; ++i) {
+    const double mid                                                = 0.5 * (lo + hi);
+    ((circlePoint(mid) - center).Length() > sphereRadius ? lo : hi) = mid;
+  }
+  const double entryArc = 0.5 * (lo + hi);
+
+  vecgeom::Vector3D<double> position{0.0, 0.0, 0.0};
+  vecgeom::Vector3D<double> direction{1.0, 0.0, 0.0};
+  const auto currentState = MakeState(kParentNavIndex, false);
+  vecgeom::NavigationState nextState;
+  long hitSurfaceIndex = -1;
+  bool propagated      = false;
+  int itersDone        = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(position, 0.0);
+  const double moved = Propagator::ComputeStepAndNextVolume(
+      DummyField{}, 10.0, 1.0, 1, /*physicsStep=*/2.5, /*safeLength=*/std::sqrt(0.5), position, direction, currentState,
+      nextState, hitSurfaceIndex, propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
+
+  // The aimed arc ends well short of the sphere, and the arc after it ends where the first one did
+  const auto &steps = TightCircularPropagatorDriver::requestedSteps;
+  ASSERT_GE(TightCircularPropagatorDriver::calls, 3u);
+  EXPECT_LT(steps[1], entryArc - 0.2);
+  EXPECT_NEAR(steps[1] + steps[2], steps[0], 1.0e-12);
+
+  EXPECT_TRUE(propagated);
+  EXPECT_TRUE(nextState.IsOnBoundary());
+  EXPECT_EQ(nextState.GetNavIndex(), kDaughterNavIndex);
+  EXPECT_NEAR((position - center).Length(), sphereRadius, 1.0e-10);
+  EXPECT_LE(std::abs((position - vecgeom::Vector3D<double>{0.0, 1.0, 0.0}).Length() - 1.0),
+            fieldConstants::deltaIntersection);
+  EXPECT_NEAR(moved, entryArc, fieldConstants::deltaIntersection);
 }
 
 namespace {

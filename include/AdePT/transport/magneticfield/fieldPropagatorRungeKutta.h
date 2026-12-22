@@ -135,7 +135,8 @@ protected:
   /// of the predicted arc.
   /// @param chordDistance Distance between the arc and its chord
   /// @param[out] aimedArc Arc length to integrate next
-  /// @return False if the curve does not meet the plane inside the arc, or crosses it more than once
+  /// @return False if the curve does not approach the plane monotonically, or if the predicted arc does not lie inside
+  /// the arc
   static inline __host__ __device__ bool HermiteAimedArc(
       vecgeom::Vector3D<double> const &x0, vecgeom::Vector3D<double> const &t0, vecgeom::Vector3D<double> const &x1,
       vecgeom::Vector3D<double> const &t1, double arc, vecgeom::Vector3D<double> const &crossing,
@@ -301,29 +302,34 @@ inline __host__ __device__ bool fieldPropagatorRungeKutta<Field_t, RkDriver_t, R
   // g(u) = normal . (H(u) - crossing), is the same cubic with the end conditions projected on the normal:
   const double a0 = normal.Dot(x0 - crossing), a1 = h * normal.Dot(t0);
   const double a2 = normal.Dot(x1 - crossing), a3 = h * normal.Dot(t1);
-  // Where the bending of the track reverses along the arc, the curve can cross the plane three times, and Newton's
-  // method can find a later crossing. An arc aimed there could end on the start's side of the plane, and the track
-  // would move past the earlier crossings without a boundary. The chord crosses the plane, so the curve's ends lie on
-  // either side of it, and the curve crosses it once or three times: three times only if g turns twice in (0, 1).
-  // Then the slope g'(u) = 3 c3 u^2 + 2 c2 u + a1, with g(u) = ((c3 u + c2) u + a1) u + a0, has the same sign at both
-  // ends (a1 at u = 0, a3 at u = 1) and the opposite sign at its extremum u = -c2 / (3 c3). The aim is not used then.
+  // The curve crosses the plane in (0, 1), as the chord does: g(0) = a0 and g(1) = a2 have opposite signs. The aim
+  // models a track that approaches the plane and crosses it once. That holds if g is monotonic in [0, 1]: with
+  // g(u) = ((c3 u + c2) u + a1) u + a0, its slope g'(u) = 3 c3 u^2 + 2 c2 u + a1 keeps its sign at both ends (a1 and
+  // a3) and at its extremum, u = -c2 / (3 c3), where g' = a1 + c2 u. Otherwise the track leaves the start away from
+  // the plane or turns back to it, as on a large-angle or grazing arc, and can first cross a surface that no chord has
+  // met, such as the near face of a thin layer whose far face the chord crossed; or it crosses the plane three times.
+  // There is then no aim: the chord fraction refines the arc, as in Geant4.
   const double c3 = 2. * a0 + a1 - 2. * a2 + a3, c2 = -3. * a0 - 2. * a1 + 3. * a2 - a3;
-  if (a1 * a3 > 0. && c3 != 0.) {
+  if (!(a1 * a3 > 0.)) return false;
+  if (c3 != 0.) {
     const double extremum = -c2 / (3. * c3);
-    if (extremum > 0. && extremum < 1. && a1 * (a1 + c2 * extremum) < 0.) return false;
+    if (extremum > 0. && extremum < 1. && !(a1 * (a1 + c2 * extremum) > 0.)) return false;
   }
-  // Newton's method for g(u) = 0, from the chord's crossing fraction: u <- u - g(u) / g'(u). Four steps, without a
-  // convergence test: a poor u only gives a poor aim, which costs one more refinement. Where the curve runs almost
-  // parallel to the plane, g' is near zero and u jumps out of the arc; the caller then uses the chord fraction.
-  double u = fraction;
+  double lo = 0., hi = 1., u = fraction;
+  // Newton's method for g(u) = 0, u <- u - g(u) / g'(u), from the chord's crossing fraction (g interpolated linearly
+  // over the bracket). The crossing stays bracketed: a Newton step leaving the bracket, as it can where g' is small
+  // or g bends strongly, is replaced by the middle of the bracket. Newton's method stops once a step would move the aim
+  // by less than a thousandth of the target. Further steps only add rounding errors, and one that leaves the bracket
+  // by a rounding error would move the aim to its middle. At most four steps: a poor u only gives a poor aim, which
+  // costs one more refinement.
   for (int i = 0; i < 4; ++i) {
-    // g(u) and g'(u) from the basis functions above and their derivatives
-    const double u2 = u * u, u3 = u2 * u;
-    const double g  = (2 * u3 - 3 * u2 + 1) * a0 + (u3 - 2 * u2 + u) * a1 + (3 * u2 - 2 * u3) * a2 + (u3 - u2) * a3;
-    const double dg = (6 * u2 - 6 * u) * a0 + (3 * u2 - 4 * u + 1) * a1 + (6 * u - 6 * u2) * a2 + (3 * u2 - 2 * u) * a3;
-    if (!(fabs(dg) > 0.)) return false;
-    u -= g / dg;
-    if (!(u > 0. && u < 1.)) return false;
+    const double g = ((c3 * u + c2) * u + a1) * u + a0;
+    // g has the sign of a0 before the crossing
+    (g * a0 > 0. ? lo : hi) = u;
+    const double step       = g / ((3. * c3 * u + 2. * c2) * u + a1);
+    if (!(fabs(step) * arc > 1.e-3 * target)) break;
+    const double next = u - step;
+    u                 = (next > lo && next < hi) ? next : 0.5 * (lo + hi);
   }
   // Arc length up to the crossing: u is not the fraction of the length, since the curve's speed varies along it.
   const double predicted = HermiteLength(x0, t0, x1, t1, h, u);
@@ -397,6 +403,8 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   double firstChordArc         = 0.;    ///< arc of the first chord of a step starting on a boundary, while refined
   Real_t firstChordHint        = 0.;    ///< step hint that reproduces the integration of that chord
   int chordRetries             = 0;     ///< chord-distance retries in a row from the same start
+  double crossingArcEnd        = 0.;    ///< while refining: arc length from the call start to the end of the arc whose
+                                        ///< chord met the surface (0 otherwise)
 
   // State of the chord start: on a boundary only until the track moves, as the navigator pushes off a boundary start.
   vecgeom::NavigationState chordStartState;
@@ -558,7 +566,17 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
 #endif
 
       // A safety-enlarged arc does not enlarge the curvature allowance for the next arc.
-      maxNextSafeMove   = vecgeom::Max(chordArcLength, safetyCache.SafetyAt(position));
+      maxNextSafeMove = vecgeom::Max(chordArcLength, safetyCache.SafetyAt(position));
+      // A refined arc whose chord meets no surface ends short of the surface met by the chord of the longer arc that
+      // was refined. An arc aimed at a curved surface can end well short of it, as the track can meet the tangent plane
+      // long before the surface. As in Geant4's locators, the next arc ends where the longer arc ended, so that its
+      // chord covers the rest of the track that the longer chord found crossing the surface. A full-sized arc from here
+      // could pass a small volume met by the longer chord, with a chord that misses it.
+      if (crossingArcEnd > 0.) {
+        const double rest = crossingArcEnd - (stepDone + double(arcAdvanced));
+        if (rest > kBoundaryAmbiguity) maxNextSafeMove = rest;
+        crossingArcEnd = 0.;
+      }
       safetyRefreshed   = false;
       continueIteration = true;
     } else if (firstChordArc > 0. && stepDone == 0 && current_state.IsOnBoundary() &&
@@ -576,6 +594,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       maxNextSafeMove     = firstChordArc;
       last_good_step      = firstChordHint;
       firstChordArc       = 0.;
+      crossingArcEnd      = 0.;
       crossingRefinements = kMaxCrossingRefinements + 1; // no further refinement, aimed or not
       continueIteration   = true;
       ++chordIters;
@@ -682,22 +701,22 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
 
       double fraction = vecgeom::Max(move / chordLen, 0.); // linearStep
 
-      // The chord meets the surface at the fraction f of its length. There, a circular arc lies 4 f (1 - f) times
-      // the chord distance away from the chord, which estimates how far the crossing point found on the chord is
-      // from the track. As in Geant4, the crossing is accepted within deltaIntersection. Otherwise the arc is
-      // integrated again from the same start, shorter, so that its chord ends close to the surface (a refinement).
-      // Once per call, its length is aimed at the surface (HermiteAimedArc). Otherwise, and where the aim does not
-      // apply, it is set by the chord fraction, which shortens the arc on every pass. A repeated aim would not: on a
-      // large-angle chord the Hermite curve is coarse, and the aim can land past the surface on every pass. The aimed
-      // refinement does not count against kMaxCrossingRefinements, so a failed aim costs one pass and leaves all
-      // chord-fraction refinements. The refined chord meets the surface close to its end, where f (1 - f) is small, or
-      // it ends short of the surface, and the next chord then meets the surface near its start. A refinement therefore
-      // starts only while the iteration limit leaves two more passes, for the refined arc and for the chord after it;
-      // otherwise a refined arc ending short of the surface would end the call there, without a boundary. It also
-      // starts at most kMaxCrossingRefinements times per call (besides the aimed one), and only while the refined arc
-      // is longer than kBoundaryAmbiguity. When a limit stops the refinement, the crossing on the chord is accepted
-      // even if its estimated distance from the track is above deltaIntersection. This happens mostly at shallow
-      // crossings, where a refinement gains less.
+      // The chord meets the surface at the fraction f of its length. There, a circular arc lies 4 f (1 - f) times the
+      // chord distance away from the chord, which estimates how far the crossing point found on the chord is from the
+      // track. As in Geant4, the crossing is accepted within deltaIntersection. Otherwise the arc is integrated again
+      // from the same start, shorter, so that its chord ends close to the surface (a refinement). Once per call, its
+      // length is aimed at the surface (HermiteAimedArc). Otherwise, and where the aim does not apply, it is set by the
+      // chord fraction, which shortens the arc on every pass. A repeated aim would not: on a large-angle chord the
+      // Hermite curve is coarse, and the aim can land past the surface on every pass. The aimed refinement does not
+      // count against kMaxCrossingRefinements, so a failed aim costs one pass and leaves all chord-fraction
+      // refinements. The refined chord meets the surface close to its end, where f (1 - f) is small, or it ends short
+      // of the surface; the next arc then ends where the arc that was refined ended, and its chord meets the surface
+      // near its start. A refinement therefore starts only while the iteration limit leaves two more passes, for the
+      // refined arc and for the chord after it; otherwise a refined arc ending short of the surface would end the call
+      // there, without a boundary. It also starts at most kMaxCrossingRefinements times per call (besides the aimed
+      // one), and only while the refined arc is longer than kBoundaryAmbiguity. When a limit stops the refinement, the
+      // crossing on the chord is accepted even if its estimated distance from the track is above deltaIntersection.
+      // This happens mostly at shallow crossings, where a refinement gains less.
       const double intersectionError    = 4. * fraction * (1. - fraction) * chordDistance;
       double refinedArc                 = fraction * double(arcAdvanced);
       const bool firstChordFromBoundary = stepDone == 0 && current_state.IsOnBoundary();
@@ -717,6 +736,8 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
         // Kept, with firstChordHint, to integrate this chord again exactly as now, should a refined chord meet another
         // surface (see above).
         if (crossingRefinements == 0 && firstChordFromBoundary) firstChordArc = safeArc;
+        // A refined arc ending short of the surface is followed by an arc ending where this one ends (see above).
+        crossingArcEnd = stepDone + double(arcAdvanced);
         current_state.CopyTo(&next_state);
         next_state.SetBoundaryState(false);
         maxNextSafeMove   = refinedArc;
