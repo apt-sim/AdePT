@@ -419,7 +419,6 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   int chordRetries             = 0;     ///< chord-distance retries in a row from the same start
   double crossingArcEnd        = 0.;    ///< while refining: arc length from the call start to the end of the arc whose
                                         ///< chord met the surface (0 otherwise)
-  double turnRate = -1.;                ///< turning rate about the field (TurnRate), evaluated when first needed
 
   // State of the chord start: on a boundary only until the track moves, as the navigator pushes off a boundary start.
   vecgeom::NavigationState chordStartState;
@@ -744,9 +743,12 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
         // The aim applies to arcs that turn by at most half a turn about the field. On a longer arc, as on a helix
         // narrower than deltaChord, whose arcs no chord check shortens, the track can cross the surface, leave it and
         // cross it again, where the Hermite curve does not: the chord of an arc aimed past these crossings misses the
-        // surface, and the track would skip them. Such an arc is refined at the chord fraction.
+        // surface, and the track would skip them. Such an arc is refined at the chord fraction. The turn of an arc is
+        // estimated with the larger of the turning rates at its two ends, which bounds it where the field strength
+        // changes in one direction along the arc: the rate at the start alone misses arcs into a stronger field.
         if (!aimedRefinement) {
-          if (turnRate < 0.) turnRate = TurnRate(magField, position, charge, inv_momentumMag);
+          const double turnRate = vecgeom::Max(TurnRate(magField, position, charge, inv_momentumMag),
+                                               TurnRate(magField, endPosition, charge, inv_momentumMag));
           if (double(arcAdvanced) * turnRate <= copcore::units::kPi &&
               CrossedSurfaceNormal(crossing, current_state, next_state, normal) &&
               HermiteAimedArc(position, direction, endPosition, endDirection, double(arcAdvanced), crossing, normal,

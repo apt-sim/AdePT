@@ -2228,15 +2228,17 @@ struct RecordingRkDriver {
 
 namespace {
 
-// Field along z: weak up to z = 0.5 mm, rising linearly to strong at z = 1.5 mm, strong beyond.
+// Field along z: weak up to z = rampStart, rising linearly to strong at z = rampEnd, strong beyond.
 struct RampMagneticField {
   double weak;
   double strong;
+  double rampStart = 0.5;
+  double rampEnd   = 1.5;
 
   template <typename Real_t>
   Real_t Bz(Real_t z) const
   {
-    const double fraction = std::clamp(double(z) - 0.5, 0.0, 1.0);
+    const double fraction = std::clamp((double(z) - rampStart) / (rampEnd - rampStart), 0.0, 1.0);
     return Real_t(weak + fraction * (strong - weak));
   }
   template <typename Real_t>
@@ -2465,6 +2467,113 @@ TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimOnArcsThatTurnByMoreThanHalf
   EXPECT_TRUE(nextState.IsOnBoundary());
   EXPECT_NEAR(n.Dot(position), d, 1.0e-12);
   EXPECT_NEAR(moved, crossings[0], fieldConstants::deltaIntersection);
+}
+
+namespace {
+
+struct RampPlaneSteps {
+  std::vector<double> crossings; ///< arc lengths at which the track crosses the plane, from below
+  double moved         = 0.0;    ///< by all steps
+  bool onBoundary      = false;  ///< the last step ended on the plane
+  double planeDistance = 0.0;    ///< of the end position from the plane
+};
+
+// An electron that turns about the ramp field at strongRate (rad/mm) where the field is strong starts at the origin
+// along (across, 0, sqrt(1 - across^2)) towards the plane planeNormal.r = planeOffset. As in the kernels, it takes
+// steps of the propagator, each with the safe length of the field at its start, until one ends on the plane or the
+// steps cover physicsStep (at most 10 steps). The field does not change the momentum along z, so after the arc length s
+// the track is at z = sqrt(1 - across^2) s, and its direction across the field has turned by the integral of the
+// turning rate. The crossings of the plane are found along the track with steps of 1 nm.
+RampPlaneSteps StepTowardsPlaneInRampField(const RampMagneticField &field, double strongRate, double across,
+                                           const vecgeom::Vector3D<double> &planeNormal, double planeOffset,
+                                           double physicsStep)
+{
+  using Propagator      = fieldPropagatorRungeKutta<RampMagneticField, RecordingRampRkDriver, double, PlaneNavigator>;
+  constexpr int charge  = -1;
+  const double mass     = copcore::units::kElectronMassC2;
+  const double momentum = std::abs(fieldConstants::kB2C) * field.strong / strongRate;
+  const double kinE     = std::sqrt(momentum * momentum + mass * mass) - mass;
+  const double momentumMag = std::sqrt(kinE * (kinE + 2.0 * mass)); // as the propagator computes it
+  const double along       = std::sqrt(1.0 - across * across);
+  const auto n             = planeNormal.Unit();
+  const double d           = planeOffset / planeNormal.Mag();
+
+  RampPlaneSteps result;
+  const auto turnRate = [&](double s) { return std::abs(fieldConstants::kB2C) * field.Bz(along * s) / momentumMag; };
+  constexpr double h  = 1.0e-6;
+  double phi = 0.0, x = 0.0, y = 0.0, previous = -d;
+  for (double s = 0.0; s < physicsStep; s += h) {
+    // The helix bends towards +y.
+    const double midPhi = phi + 0.5 * h * turnRate(s);
+    x += h * across * std::cos(midPhi);
+    y += h * across * std::sin(midPhi);
+    phi += h * turnRate(s + 0.5 * h);
+    const double current = n.Dot(vecgeom::Vector3D<double>{x, y, along * (s + h)}) - d;
+    if (previous < 0.0 && current >= 0.0) result.crossings.push_back(s + h * previous / (previous - current));
+    previous = current;
+  }
+
+  vecgeom::Vector3D<double> position  = {0.0, 0.0, 0.0};
+  vecgeom::Vector3D<double> direction = {across, 0.0, along};
+  PlaneNavigator::Reset(n, d);
+  RecordingRampRkDriver::calls = 0;
+  const auto currentState      = MakeState(kParentNavIndex, false);
+  for (int i = 0; i < 10 && !result.onBoundary && result.moved < physicsStep; ++i) {
+    vecgeom::Vector3D<double> momentumVec = momentumMag * direction;
+    vecgeom::Vector3D<double> fieldValue  = field.Evaluate(position);
+    const double safeLength               = Propagator::ComputeSafeLength(momentumVec, fieldValue, charge);
+    vecgeom::NavigationState nextState;
+    long hitSurfaceIndex = -1;
+    bool propagated      = false;
+    int itersDone        = 0;
+    SafetyCache safetyCache;
+    safetyCache.Refresh(position, 0.0);
+    result.moved += Propagator::ComputeStepAndNextVolume(
+        field, kinE, mass, charge, physicsStep - result.moved, safeLength, position, direction, currentState, nextState,
+        hitSurfaceIndex, propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
+    result.onBoundary = nextState.IsOnBoundary();
+  }
+  result.planeDistance = n.Dot(position) - d;
+  return result;
+}
+
+} // namespace
+
+// The track turns about a field along z at 1 rad/mm up to z = 0.15 mm and at 12 rad/mm beyond z = 0.25 mm, with 30 %
+// of its momentum across the field: on a helix of radius 0.025 mm there. It crosses the plane at 0.968 mm, leaves it
+// and crosses it again at 1.338 mm. A refined arc whose chord missed the plane moved the track into the strong field,
+// where the next arc turned by 8 rad. With the turning rate where the step started, 1 rad/mm, the aim applied to that
+// arc, and the step ended at 1.263 mm, 0.3 mm past the first crossing. The turning rate is evaluated where each arc
+// starts, and the track reaches the plane at its first crossing.
+TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimWithTheTurningRateOfAnEarlierChordStart)
+{
+  const double strong = float(3.8 * copcore::units::tesla); // as a float field stores it
+  const RampMagneticField field{strong / 12.0, strong, 0.15, 0.25};
+  const auto steps = StepTowardsPlaneInRampField(field, /*strongRate=*/12.0, /*across=*/0.3, {-0.88, 0.47, 0.096},
+                                                 0.063, /*physicsStep=*/1.5);
+
+  ASSERT_GE(steps.crossings.size(), 2u);
+  EXPECT_TRUE(steps.onBoundary);
+  EXPECT_NEAR(steps.planeDistance, 0.0, 1.0e-12);
+  EXPECT_NEAR(steps.moved, steps.crossings[0], 0.01);
+}
+
+// The track turns at 3.3 rad/mm up to z = 0.1 mm and at 21 rad/mm beyond z = 0.23 mm, with 57 % of its momentum across
+// the field. Its first arc, 0.92 mm, turns by 3.0 rad at the turning rate of its start, but by about 16 rad along the
+// track, which crosses the plane at 0.442 mm and again at 0.646 mm. Aimed with the rate of its start, the arc was
+// refined to 0.39 mm, and the step ended at the second crossing. At the rate at its end, the arc turns by 19 rad, and
+// the track reaches the plane at its first crossing.
+TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimOnArcsIntoAStrongerFieldThatTurnByMoreThanHalfATurn)
+{
+  const double strong = float(3.8 * copcore::units::tesla); // as a float field stores it
+  const RampMagneticField field{strong / 6.4, strong, 0.1, 0.23};
+  const auto steps = StepTowardsPlaneInRampField(field, /*strongRate=*/21.0, /*across=*/0.57, {0.15, -0.95, 0.26},
+                                                 0.066, /*physicsStep=*/1.43);
+
+  ASSERT_GE(steps.crossings.size(), 2u);
+  EXPECT_TRUE(steps.onBoundary);
+  EXPECT_NEAR(steps.planeDistance, 0.0, 1.0e-12);
+  EXPECT_NEAR(steps.moved, steps.crossings[0], 0.01);
 }
 
 // Without such a face, the first chord of a step that starts on a boundary is refined as any other: the crossing of the
