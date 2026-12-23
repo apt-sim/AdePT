@@ -105,6 +105,10 @@ protected:
                                                          const vecgeom::Vector3D<double> &chordDir, double chordLen,
                                                          double arcLength);
 
+  /// @brief Turning rate of the track about the field at @p position, |q| |B| / p (radians per unit length)
+  static inline __host__ __device__ double TurnRate(Field_t const &magField, vecgeom::Vector3D<double> const &position,
+                                                    int charge, double invMomentumMag);
+
   // True if the navigator has its own CrossedSurfaceNormal (the fake navigators of the host unit tests do)
   template <class Nav, class = void>
   struct HasCrossedSurfaceNormal : std::false_type {};
@@ -200,6 +204,16 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   const double tanHalfStart = startDirection.Cross(chordDir).Mag() / (1. + cosStart);
   const double tanHalfEnd   = endDirection.Cross(chordDir).Mag() / (1. + cosEnd);
   return 0.5 * chordLen * vecgeom::Max(tanHalfStart, tanHalfEnd);
+}
+
+template <class Field_t, class RkDriver_t, typename Real_t, class Navigator_t>
+inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t, Real_t, Navigator_t>::TurnRate(
+    Field_t const &magField, vecgeom::Vector3D<double> const &position, int charge, double invMomentumMag)
+{
+  const auto field = magField.Evaluate(position[0], position[1], position[2]);
+  return fabs(fieldConstants::kB2C * charge) * invMomentumMag *
+         sqrt(double(field[0]) * double(field[0]) + double(field[1]) * double(field[1]) +
+              double(field[2]) * double(field[2]));
 }
 
 template <class Field_t, class RkDriver_t, typename Real_t, class Navigator_t>
@@ -405,6 +419,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
   int chordRetries             = 0;     ///< chord-distance retries in a row from the same start
   double crossingArcEnd        = 0.;    ///< while refining: arc length from the call start to the end of the arc whose
                                         ///< chord met the surface (0 otherwise)
+  double turnRate = -1.;                ///< turning rate about the field (TurnRate), evaluated when first needed
 
   // State of the chord start: on a boundary only until the track moves, as the navigator pushes off a boundary start.
   vecgeom::NavigationState chordStartState;
@@ -726,12 +741,20 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
         const vecgeom::Vector3D<double> crossing = position + move * chordDir;
         vecgeom::Vector3D<double> normal;
         double aimedArc;
-        if (!aimedRefinement && CrossedSurfaceNormal(crossing, current_state, next_state, normal) &&
-            HermiteAimedArc(position, direction, endPosition, endDirection, double(arcAdvanced), crossing, normal,
-                            fraction, chordDistance, fieldConstants::deltaIntersection, aimedArc) &&
-            aimedArc > kBoundaryAmbiguity) {
-          refinedArc      = aimedArc;
-          aimedRefinement = true;
+        // The aim applies to arcs that turn by at most half a turn about the field. On a longer arc, as on a helix
+        // narrower than deltaChord, whose arcs no chord check shortens, the track can cross the surface, leave it and
+        // cross it again, where the Hermite curve does not: the chord of an arc aimed past these crossings misses the
+        // surface, and the track would skip them. Such an arc is refined at the chord fraction.
+        if (!aimedRefinement) {
+          if (turnRate < 0.) turnRate = TurnRate(magField, position, charge, inv_momentumMag);
+          if (double(arcAdvanced) * turnRate <= copcore::units::kPi &&
+              CrossedSurfaceNormal(crossing, current_state, next_state, normal) &&
+              HermiteAimedArc(position, direction, endPosition, endDirection, double(arcAdvanced), crossing, normal,
+                              fraction, chordDistance, fieldConstants::deltaIntersection, aimedArc) &&
+              aimedArc > kBoundaryAmbiguity) {
+            refinedArc      = aimedArc;
+            aimedRefinement = true;
+          }
         }
         // Kept, with firstChordHint, to integrate this chord again exactly as now, should a refined chord meet another
         // surface (see above).

@@ -37,7 +37,10 @@ constexpr unsigned long kParentNavIndex   = 1;
 constexpr unsigned long kDaughterNavIndex = 2;
 constexpr unsigned long kOtherNavIndex    = 3;
 
-struct DummyField {};
+// No field: the turning rate about the field (TurnRate) is zero for the fake drivers.
+struct DummyField {
+  vecgeom::Vector3D<double> Evaluate(double, double, double) const { return {0., 0., 0.}; }
+};
 
 template <typename T>
 void ExpectVectorNear(const vecgeom::Vector3D<T> &actual, const vecgeom::Vector3D<T> &expected, double tolerance)
@@ -2394,6 +2397,74 @@ TEST(FieldPropagatorRungeKuttaNavigation, TakesFirstChordAgainExactlyAsFirstInte
   }
   EXPECT_NEAR(position[0], planeX, 1.0e-12);
   EXPECT_GT(moved, 0.5 * planeX);
+}
+
+// An electron in 3.8 T along z moves on a helix of radius 0.025 mm about the field, with 30 % of its momentum across
+// the field: it turns by 12 rad per mm. The helix is narrower than deltaChord, so no chord check shortens its first
+// arc, kChordArcFactor safeLength = 0.667 mm, which turns by 8 rad. Along it the track crosses the plane at 0.109 mm,
+// leaves it at 0.388 mm and crosses it again at 0.559 mm. The Hermite curve of so long an arc does not follow the
+// track: an aim landed past the first two crossings, the aimed chord missed the plane, and the step ended at the third
+// crossing. The aim applies only to arcs that turn by at most half a turn, and the step ends at the first crossing.
+TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimOnArcsThatTurnByMoreThanHalfATurn)
+{
+  using Propagator = fieldPropagatorRungeKutta<UniformMagneticField, RecordingRkDriver, double, PlaneNavigator>;
+  const UniformMagneticField field(vecgeom::Vector3D<float>(0.f, 0.f, float(3.8 * copcore::units::tesla)));
+  const double fieldValue = double(float(3.8 * copcore::units::tesla));
+  constexpr int charge    = -1;
+  const double mass       = copcore::units::kElectronMassC2;
+  constexpr double radius = 0.025, across = 0.3;
+  const double momentumMag                       = std::abs(fieldConstants::kB2C) * fieldValue * radius / across;
+  const double kinE                              = std::sqrt(momentumMag * momentumMag + mass * mass) - mass;
+  const vecgeom::Vector3D<double> start          = {0.0, 0.0, 0.0};
+  const vecgeom::Vector3D<double> startDirection = {across, 0.0, std::sqrt(1.0 - across * across)};
+  vecgeom::Vector3D<double> momentum             = momentumMag * startDirection;
+  vecgeom::Vector3D<double> fieldAtStart         = field.Evaluate(start);
+  const double safeLength                        = Propagator::ComputeSafeLength(momentum, fieldAtStart, charge);
+  const double firstArc                          = Propagator::kChordArcFactor * safeLength;
+  const double turnRate                          = across / radius;
+  ASSERT_GT(firstArc * turnRate, 2.0 * std::acos(-1.0));
+
+  // The helix bends towards +y. Arc lengths of its crossings with the plane within the first arc:
+  const auto helix = [&](double s) {
+    return vecgeom::Vector3D<double>{radius * std::sin(turnRate * s), radius * (1.0 - std::cos(turnRate * s)),
+                                     startDirection[2] * s};
+  };
+  const vecgeom::Vector3D<double> planeNormal = {0.4, 0.9, 0.04717281765};
+  const auto n                                = planeNormal.Unit();
+  const double d                              = 0.03125 / planeNormal.Mag();
+  std::vector<double> crossings;
+  for (double s = 0.0; s < firstArc; s += 1.0e-3) {
+    double lo = s, hi = s + 1.0e-3;
+    const bool below = n.Dot(helix(lo)) < d;
+    if ((n.Dot(helix(hi)) < d) == below) continue;
+    for (int i = 0; i < 100; ++i) {
+      const double mid                             = 0.5 * (lo + hi);
+      ((n.Dot(helix(mid)) < d) == below ? lo : hi) = mid;
+    }
+    crossings.push_back(0.5 * (lo + hi));
+  }
+  ASSERT_EQ(crossings.size(), 3u);
+
+  PlaneNavigator::Reset(n, d);
+  RecordingRkDriver::calls            = 0;
+  vecgeom::Vector3D<double> position  = start;
+  vecgeom::Vector3D<double> direction = startDirection;
+  const auto currentState             = MakeState(kParentNavIndex, false);
+  vecgeom::NavigationState nextState;
+  long hitSurfaceIndex = -1;
+  bool propagated      = false;
+  int itersDone        = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(position, 0.0);
+  const double moved = Propagator::ComputeStepAndNextVolume(
+      field, kinE, mass, charge, 2.0 * firstArc, safeLength, position, direction, currentState, nextState,
+      hitSurfaceIndex, propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
+
+  EXPECT_DOUBLE_EQ(RecordingRkDriver::requestedSteps[0], firstArc);
+  EXPECT_TRUE(propagated);
+  EXPECT_TRUE(nextState.IsOnBoundary());
+  EXPECT_NEAR(n.Dot(position), d, 1.0e-12);
+  EXPECT_NEAR(moved, crossings[0], fieldConstants::deltaIntersection);
 }
 
 // Without such a face, the first chord of a step that starts on a boundary is refined as any other: the crossing of the
