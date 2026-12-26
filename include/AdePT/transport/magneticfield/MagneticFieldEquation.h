@@ -18,9 +18,11 @@
 template <typename MagneticField_t>
 class MagneticFieldEquation {
 public:
+  /// If @p maxFieldSq is given, maxFieldSq[0] is raised to the squared magnitude of the field at the position, and
+  /// maxFieldSq[1] to the squared magnitude of its component across the momentum
   template <typename Real_t>
   static inline __host__ __device__ void EvaluateDerivatives(MagneticField_t const &magField, const Real_t y[],
-                                                             int charge, Real_t dy_ds[])
+                                                             int charge, Real_t dy_ds[], Real_t *maxFieldSq = nullptr)
   {
     // Inline evaluation to avoid redundant calls
     const vecgeom::Vector3D<Real_t> Bvec = magField.Evaluate(y[0], y[1], y[2]);
@@ -42,9 +44,21 @@ public:
 
     Real_t cof = charge * gCof * inv_momentum_mag;
 
-    dy_ds[3] = cof * (y[4] * Bvec[2] - y[5] * Bvec[1]);
-    dy_ds[4] = cof * (y[5] * Bvec[0] - y[3] * Bvec[2]);
-    dy_ds[5] = cof * (y[3] * Bvec[1] - y[4] * Bvec[0]);
+    // p x B
+    const Real_t crossX = y[4] * Bvec[2] - y[5] * Bvec[1];
+    const Real_t crossY = y[5] * Bvec[0] - y[3] * Bvec[2];
+    const Real_t crossZ = y[3] * Bvec[1] - y[4] * Bvec[0];
+
+    dy_ds[3] = cof * crossX;
+    dy_ds[4] = cof * crossY;
+    dy_ds[5] = cof * crossZ;
+    if (maxFieldSq) {
+      // The field across the momentum is |p x B| / p, which stays small for a track along the field also in float.
+      // |B|^2 - (B.p / p)^2 cancels: in float, its residual capped the arcs of such a track.
+      const Real_t crossSq = crossX * crossX + crossY * crossY + crossZ * crossZ;
+      maxFieldSq[0]        = vecgeom::Max(maxFieldSq[0], Bvec.Mag2());
+      maxFieldSq[1]        = vecgeom::Max(maxFieldSq[1], crossSq * inv_momentum_mag * inv_momentum_mag);
+    }
   }
 
   // Key methods

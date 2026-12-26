@@ -26,21 +26,23 @@ public:
   // DormandPrinceRK45(const DormandPrinceRK45 &) = delete;
   // ~DormandPrinceRK45() {}
 
-  static __host__ __device__ void EvaluateDerivatives(const T_Field &field, const Real_t y[], int charge,
-                                                      Real_t dydx[]);
+  static __host__ __device__ void EvaluateDerivatives(const T_Field &field, const Real_t y[], int charge, Real_t dydx[],
+                                                      Real_t *maxFieldSq = nullptr);
 
+  /// If @p maxFieldSq is given, it is raised to the largest squared magnitudes of the field and of its component across
+  /// the momentum (see MagneticFieldEquation) at the points where the step evaluates the field (all stages but the
+  /// first, whose derivative @p dydx is given)
   static __host__ __device__ void StepWithErrorEstimate(const T_Field &field, const Real_t *yIn, const Real_t *dydx,
                                                         int charge, Real_t Step,
-                                                        Real_t *yOut,       // Output:  y values at end,
-                                                        Real_t *yerr,       //          estimated errors,
-                                                        Real_t *next_dydx); //          next value of dydx
+                                                        Real_t *yOut,      // Output:  y values at end,
+                                                        Real_t *yerr,      //          estimated errors,
+                                                        Real_t *next_dydx, //          next value of dydx
+                                                        Real_t *maxFieldSq = nullptr);
 };
 
 template <class Equation_t, class T_Field, unsigned int Nvar, typename Real_t>
-__host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Real_t>::EvaluateDerivatives(const T_Field &field,
-                                                                                                   const Real_t yIn[],
-                                                                                                   int charge,
-                                                                                                   Real_t dy_ds[])
+__host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Real_t>::EvaluateDerivatives(
+    const T_Field &field, const Real_t yIn[], int charge, Real_t dy_ds[], Real_t *maxFieldSq)
 {
   /* #ifdef VERBOSE_RHS
       using geant::units::tesla;
@@ -52,7 +54,7 @@ __host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Real_t>::E
   // Vector3D<Real_t> Bfield;
   // Equation_t::EvaluateDerivativesReturnB( field, yIn, charge, dy_ds, Bfield );
 
-  Equation_t::EvaluateDerivatives(/* const T_Field& */ field, yIn, charge, dy_ds);
+  Equation_t::EvaluateDerivatives(/* const T_Field& */ field, yIn, charge, dy_ds, maxFieldSq);
 
   /*********
    using copcore::units::tesla;
@@ -72,7 +74,7 @@ __host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Real_t>::E
 template <class Equation_t, class T_Field, unsigned int Nvar, typename Real_t>
 inline __host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Real_t>::StepWithErrorEstimate(
     const T_Field &field, const Real_t *yIn, const Real_t *dydx, int charge, Real_t Step, Real_t *yOut, Real_t *yErr,
-    Real_t *next_dydx)
+    Real_t *next_dydx, Real_t *maxFieldSq)
 // yIn and yOut MUST NOT be aliases for same array
 {
   assert(yIn != yOut);
@@ -107,7 +109,7 @@ inline __host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Rea
     for (unsigned int i = 0; i < Nvar; i++) {
       yTemp[i] = yIn[i] + b21 * Step * dydx[i];
     }
-    EvaluateDerivatives(field, yTemp, charge, ak2); // 2nd Step
+    EvaluateDerivatives(field, yTemp, charge, ak2, maxFieldSq); // 2nd Step
   }
 
   Real_t ak3[Nvar];
@@ -115,7 +117,7 @@ inline __host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Rea
     for (unsigned int i = 0; i < Nvar; i++) {
       yTemp[i] = yIn[i] + Step * (b31 * dydx[i] + b32 * ak2[i]);
     }
-    EvaluateDerivatives(field, yTemp, charge, ak3); // 3rd Step
+    EvaluateDerivatives(field, yTemp, charge, ak3, maxFieldSq); // 3rd Step
   }
 
   Real_t ak4[Nvar];
@@ -123,7 +125,7 @@ inline __host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Rea
     for (unsigned int i = 0; i < Nvar; i++) {
       yTemp[i] = yIn[i] + Step * (b41 * dydx[i] + b42 * ak2[i] + b43 * ak3[i]);
     }
-    EvaluateDerivatives(field, yTemp, charge, ak4); // 4th Step
+    EvaluateDerivatives(field, yTemp, charge, ak4, maxFieldSq); // 4th Step
   }
 
   Real_t ak5[Nvar];
@@ -131,7 +133,7 @@ inline __host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Rea
     for (unsigned int i = 0; i < Nvar; i++) {
       yTemp[i] = yIn[i] + Step * (b51 * dydx[i] + b52 * ak2[i] + b53 * ak3[i] + b54 * ak4[i]);
     }
-    EvaluateDerivatives(field, yTemp, charge, ak5); // 5th Step
+    EvaluateDerivatives(field, yTemp, charge, ak5, maxFieldSq); // 5th Step
   }
 
   Real_t ak6[Nvar];
@@ -139,7 +141,7 @@ inline __host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Rea
     for (unsigned int i = 0; i < Nvar; i++) {
       yTemp[i] = yIn[i] + Step * (b61 * dydx[i] + b62 * ak2[i] + b63 * ak3[i] + b64 * ak4[i] + b65 * ak5[i]);
     }
-    EvaluateDerivatives(field, yTemp, charge, ak6); // 6th Step
+    EvaluateDerivatives(field, yTemp, charge, ak6, maxFieldSq); // 6th Step
   }
 
   // Real_t ak7[Nvar];  // -> Replaced by next_dydx
@@ -147,7 +149,7 @@ inline __host__ __device__ void DormandPrinceRK45<Equation_t, T_Field, Nvar, Rea
     yOut[i] =
         yIn[i] + Step * (b71 * dydx[i] + b72 * ak2[i] + b73 * ak3[i] + b74 * ak4[i] + b75 * ak5[i] + b76 * ak6[i]);
   }
-  EvaluateDerivatives(field, yOut, charge, next_dydx); // 7th and Final stage
+  EvaluateDerivatives(field, yOut, charge, next_dydx, maxFieldSq); // 7th and Final stage
 
   for (unsigned int i = 0; i < Nvar; i++) {
     // Estimate error as difference between 4th and 5th order methods

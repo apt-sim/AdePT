@@ -77,7 +77,7 @@ struct UnusedRkDriver {};
 struct UnusedNavigator {};
 
 struct LinearEquation {
-  static void EvaluateDerivatives(const DummyField &, const double[], int, double dydx[kNvar])
+  static void EvaluateDerivatives(const DummyField &, const double[], int, double dydx[kNvar], double *)
   {
     dydx[0] = 1.0;
     dydx[1] = 0.0;
@@ -95,7 +95,8 @@ struct RejectingStepper {
   static constexpr unsigned int kMethodOrder = 4;
 
   static void StepWithErrorEstimate(const DummyField &, const double yStart[kNvar], const double dydx[kNvar], int,
-                                    double htry, double yEnd[kNvar], double yErr[kNvar], double nextDydx[kNvar])
+                                    double htry, double yEnd[kNvar], double yErr[kNvar], double nextDydx[kNvar],
+                                    double *)
   {
     for (unsigned int i = 0; i < kNvar; ++i) {
       yEnd[i]     = yStart[i] + htry * dydx[i];
@@ -117,7 +118,8 @@ struct OneRejectedSubstepStepper {
   static void Reset() { calls = 0; }
 
   static void StepWithErrorEstimate(const DummyField &, const double yStart[kNvar], const double dydx[kNvar], int,
-                                    double htry, double yEnd[kNvar], double yErr[kNvar], double nextDydx[kNvar])
+                                    double htry, double yEnd[kNvar], double yErr[kNvar], double nextDydx[kNvar],
+                                    double *)
   {
     ++calls;
     for (unsigned int i = 0; i < kNvar; ++i) {
