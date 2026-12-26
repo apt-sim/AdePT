@@ -18,12 +18,14 @@
 template <typename MagneticField_t>
 class MagneticFieldEquation {
 public:
+  /// If @p maxFieldSq is given, it is raised to the squared magnitude of the field at the position
   template <typename Real_t>
   static inline __host__ __device__ void EvaluateDerivatives(MagneticField_t const &magField, const Real_t y[],
-                                                             int charge, Real_t dy_ds[])
+                                                             int charge, Real_t dy_ds[], Real_t *maxFieldSq = nullptr)
   {
     // Inline evaluation to avoid redundant calls
     const vecgeom::Vector3D<Real_t> Bvec = magField.Evaluate(y[0], y[1], y[2]);
+    if (maxFieldSq) *maxFieldSq = vecgeom::Max(*maxFieldSq, Bvec.Mag2());
     // just for testing purposes if the uniform magnetic field from file is correct - SLOWS DOWN THE CODE SIGNIFICANTLY
     // if(Bvec[2] < 0.0037999 || Bvec[2] > 0.00380001) {
     //   printf("Magnetic field seems off!! (%f, %f, %f) is (%f, %f, %f)\n",

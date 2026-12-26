@@ -46,13 +46,18 @@ public:
   // Versions:
   //   1. Vector3D version
   // template <class Stepper_t, class Equation_t, class MagField_t>
+  //
+  // If maxFieldSq is given, it is raised to the largest squared magnitude of the field that the integration used: at
+  // the start and at every point where the accepted steps evaluated it. It bounds the field along the accepted arc as
+  // far as the integration resolves it.
   template <int Verbose = 1>
   static inline __host__ __device__ Real_t Advance(vecgeom::Vector3D<double> &position,
                                                    vecgeom::Vector3D<double> &momentumVec, Int_t const &charge,
                                                    // Real_t const &momentum,
                                                    Real_t const &step, MagField_t const &magField, Real_t dydx_next[],
                                                    Real_t &hgood, // last good step suggestion
-                                                   unsigned int maxTrials = 5, int cordIters = 0);
+                                                   unsigned int maxTrials = 5, int cordIters = 0,
+                                                   Real_t *maxFieldSq = nullptr);
 
   // Invariants
   // ----------
@@ -79,7 +84,7 @@ public:
                                                        Real_t htry, const MagField_t &magField,
                                                        Real_t yEnd[],      // Out - values
                                                        Real_t next_dydx[], //     - next derivative
-                                                       Real_t &hnext);
+                                                       Real_t &hnext, Real_t *maxFieldSq = nullptr);
 
 protected:
   static inline __host__ __device__ bool CheckModulus(Real_t &newdirX_v, Real_t &newdirY_v, Real_t &newdirZ_v);
@@ -97,9 +102,9 @@ inline __host__ __device__ Real_t RkIntegrationDriver<Stepper_t, Real_t, Int_t, 
     vecgeom::Vector3D<double> &position,    //   In/Out
     vecgeom::Vector3D<double> &momentumVec, //   In/Out
     Int_t const &chargeInt, Real_t const &length, MagField_t const &magField, Real_t dydx_next[Nvar],
-    Real_t &hgood,                        // last good step suggestion
-    unsigned int maxTrials, int cordIters // max allowed trials
-)
+    Real_t &hgood,                         // last good step suggestion
+    unsigned int maxTrials, int cordIters, // max allowed trials
+    Real_t *maxFieldSq)
 {
   using vecgeom::Vector3D;
 
@@ -108,7 +113,7 @@ inline __host__ __device__ Real_t RkIntegrationDriver<Stepper_t, Real_t, Int_t, 
   Real_t dydx[Nvar];
   Real_t yEnd[Nvar];
 
-  Equation_t::EvaluateDerivatives(magField, yStart, chargeInt, dydx);
+  Equation_t::EvaluateDerivatives(magField, yStart, chargeInt, dydx, maxFieldSq);
 
   Real_t stepAdvance = 0.0;
   // For first cord integration try full cordlength otherwise use last step from previous cord integration
@@ -122,7 +127,11 @@ inline __host__ __device__ Real_t RkIntegrationDriver<Stepper_t, Real_t, Int_t, 
   do {
     Real_t hnext;
 
-    goodStep = IntegrateStep(yStart, dydx, chargeInt, stepAdvance, htry, magField, yEnd, dydx_next, hnext);
+    Real_t stepFieldSq = 0.;
+    goodStep =
+        IntegrateStep(yStart, dydx, chargeInt, stepAdvance, htry, magField, yEnd, dydx_next, hnext, &stepFieldSq);
+    // A rejected trial does not belong to the accepted arc
+    if (goodStep && maxFieldSq) *maxFieldSq = vecgeom::Max(*maxFieldSq, stepFieldSq);
 
     allFailed = allFailed && !goodStep;
 
@@ -186,7 +195,7 @@ inline __host__ __device__ bool RkIntegrationDriver<Stepper_t, Real_t, Int_t, Eq
     // Real_t eps_rel_max,
     Real_t yEnd[],      // Out - values
     Real_t next_dydx[], //     - next derivative
-    Real_t &hnext)
+    Real_t &hnext, Real_t *maxFieldSq)
 {
   constexpr Real_t safetyFactor      = 0.9;
   constexpr Real_t shrinkPower       = -1.0 / Real_t(Stepper_t::kMethodOrder);
@@ -202,9 +211,10 @@ inline __host__ __device__ bool RkIntegrationDriver<Stepper_t, Real_t, Int_t, Eq
   Real_t magMomentumSq = yStart[3] * yStart[3] + yStart[4] * yStart[4] + yStart[5] * yStart[5];
 
   Stepper_t::StepWithErrorEstimate(magField, yStart, dydx, charge, htry,
-                                   yEnd,       // Output:  y values at end,
-                                   yErr,       //          estimated errors,
-                                   next_dydx); //          next value of dydx
+                                   yEnd,      // Output:  y values at end,
+                                   yErr,      //          estimated errors,
+                                   next_dydx, //          next value of dydx
+                                   maxFieldSq);
 
   ErrorEstimatorRK errorEstimator(fEpsilonRelativeMax);
   Real_t errmax_sq = errorEstimator.EstimateSquareError(yErr, htry, magMomentumSq);
