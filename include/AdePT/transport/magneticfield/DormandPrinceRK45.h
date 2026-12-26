@@ -29,8 +29,9 @@ public:
   static __host__ __device__ void EvaluateDerivatives(const T_Field &field, const Real_t y[], int charge, Real_t dydx[],
                                                       Real_t *maxFieldSq = nullptr);
 
-  /// If @p maxFieldSq is given, it is raised to the largest squared magnitude of the field at the points where the step
-  /// evaluates it (all stages but the first, whose derivative @p dydx is given)
+  /// If @p maxFieldSq is given, it is raised to the largest squared magnitudes of the field and of its component across
+  /// the momentum (see MagneticFieldEquation) at the points where the step evaluates the field (all stages but the
+  /// first, whose derivative @p dydx is given)
   static __host__ __device__ void StepWithErrorEstimate(const T_Field &field, const Real_t *yIn, const Real_t *dydx,
                                                         int charge, Real_t Step,
                                                         Real_t *yOut,      // Output:  y values at end,

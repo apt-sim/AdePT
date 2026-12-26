@@ -2335,6 +2335,46 @@ TEST(FieldPropagatorRungeKuttaNavigation, IntegratesAnArcOfMoreThanHalfATurnAgai
   EXPECT_FALSE(nextState.IsOnBoundary());
 }
 
+// An electron of 0.1 MeV/c moves along a uniform 4 T field, 0.1 mm from a plane parallel to it. Across the field it
+// would circle it 12 times per mm, but along it the track does not bend: its helix has no width, and the turn cap does
+// not limit its arcs. The 2 m step takes one arc. Capped with the magnitude of the field alone, the arcs took 0.45
+// turns about the field, 0.24 mm: the call ended after 2.1 mm, short of the step, and the track was killed as a looper
+// later.
+TEST(FieldPropagatorRungeKuttaNavigation, DoesNotLimitTheArcsOfATrackMovingAlongTheField)
+{
+  using Propagator = fieldPropagatorRungeKutta<UniformMagneticField, RecordingRkDriver, double, PlaneNavigator>;
+  const UniformMagneticField field(vecgeom::Vector3D<float>(0.f, 0.f, float(4.0 * copcore::units::tesla)));
+  constexpr int charge                  = -1;
+  const double mass                     = copcore::units::kElectronMassC2;
+  const double momentum                 = 0.1 * copcore::units::MeV;
+  const double kinE                     = std::sqrt(momentum * momentum + mass * mass) - mass;
+  const double physicsStep              = 2.0 * copcore::units::meter;
+  vecgeom::Vector3D<double> position    = {0.0, 0.0, 0.0};
+  vecgeom::Vector3D<double> direction   = {0.0, 0.0, 1.0};
+  vecgeom::Vector3D<double> momentumVec = std::sqrt(kinE * (kinE + 2.0 * mass)) * direction;
+  vecgeom::Vector3D<double> fieldValue  = field.Evaluate(position);
+  const double safeLength               = Propagator::ComputeSafeLength(momentumVec, fieldValue, charge);
+  PlaneNavigator::Reset({1.0, 0.0, 0.0}, 0.1);
+  PlaneNavigator::exactSafety = true;
+
+  RecordingRkDriver::calls = 0;
+  const auto currentState  = MakeState(kParentNavIndex, false);
+  vecgeom::NavigationState nextState;
+  long hitSurfaceIndex = -1;
+  bool propagated      = false;
+  int itersDone        = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(position, PlaneNavigator::ComputeSafety(position, currentState, physicsStep));
+  const double moved = Propagator::ComputeStepAndNextVolume(
+      field, kinE, mass, charge, physicsStep, safeLength, position, direction, currentState, nextState, hitSurfaceIndex,
+      propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
+
+  EXPECT_TRUE(propagated);
+  EXPECT_EQ(moved, physicsStep);
+  EXPECT_FALSE(nextState.IsOnBoundary());
+  EXPECT_EQ(RecordingRkDriver::calls, 1u);
+}
+
 // An electron in a uniform 3.8 T field moves across it on a circle of radius 1.3 deltaChord. Its first arc turns by
 // 0.99 pi, within the turn cap, and its chord, 1.28 deltaChord from it, is retried. Towards half a turn the chord
 // distance grows more slowly than with the square of the arc: the retry, 0.86 pi, is still 1.01 deltaChord from its
@@ -2667,6 +2707,113 @@ TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimOnArcsThroughAStrongerFieldT
   EXPECT_TRUE(steps.onBoundary);
   EXPECT_NEAR(steps.planeDistance, 0.0, 1.0e-12);
   EXPECT_NEAR(steps.moved, steps.crossings[0], 0.01);
+}
+
+namespace {
+
+// Field along z that depends on x only. It bends an electron of the given momentum that starts at the origin along the
+// curve y(x) = -0.024 x + 0.02475 x^2 + (0.2 / pi) sin(pi x / 2) (mm) onto that curve: Bz(x) = curvature(x) p / |kB2C|,
+// positive where the curve bends towards +y. The curvature changes sign at x = 0.46 mm and x = 1.54 mm.
+struct BendingBackMagneticField {
+  double momentum;
+
+  static double Slope(double x)
+  {
+    const double pi = std::acos(-1.0);
+    return -0.024 + 0.0495 * x + 0.1 * std::cos(0.5 * pi * x);
+  }
+  static double Curve(double x)
+  {
+    const double pi = std::acos(-1.0);
+    return -0.024 * x + 0.02475 * x * x + (0.2 / pi) * std::sin(0.5 * pi * x);
+  }
+  template <typename Real_t>
+  Real_t Bz(Real_t x) const
+  {
+    const double pi        = std::acos(-1.0);
+    const double slope     = Slope(double(x));
+    const double curvature = (0.0495 - 0.05 * pi * std::sin(0.5 * pi * double(x))) / std::pow(1.0 + slope * slope, 1.5);
+    return Real_t(curvature * momentum / std::abs(fieldConstants::kB2C));
+  }
+  template <typename Real_t>
+  void Evaluate(const vecgeom::Vector3D<Real_t> &position, vecgeom::Vector3D<Real_t> &fieldValue) const
+  {
+    fieldValue.Set(0, 0, Bz(position[0]));
+  }
+  template <typename Real_t>
+  vecgeom::Vector3D<Real_t> Evaluate(Real_t x, Real_t, Real_t) const
+  {
+    return {0, 0, Bz(x)};
+  }
+  template <typename Real_t>
+  vecgeom::Vector3D<Real_t> Evaluate(const vecgeom::Vector3D<Real_t> &position) const
+  {
+    return {0, 0, Bz(position[0])};
+  }
+};
+
+using BendingBackEquation = MagneticFieldEquation<BendingBackMagneticField>;
+using BendingBackRkDriver =
+    RkIntegrationDriver<DormandPrinceRK45<BendingBackEquation, BendingBackMagneticField, kNvar, double>, double, int,
+                        BendingBackEquation, BendingBackMagneticField>;
+
+} // namespace
+
+// An electron of 0.1 MeV/c follows the curve of BendingBackMagneticField, whose curvature is positive at both ends of
+// the 4.03 mm step and negative in between. It crosses the plane y = 0.055 mm at x = 0.755 mm, goes at most 12 um
+// beyond it, comes back across it at x = 1.856 mm, and crosses it again at x = 2.633 mm. The first arc, the whole step,
+// turns by at most 0.83 rad, within the turn cap, and the Hermite curve through its ends approaches the plane
+// monotonically. Aimed with it, the step ended after 1.96 mm, past the first crossing. The direction of the arc turns
+// by 0.19 rad, less than half the bound: the arc bends back, it is refined at the chord fraction, and the step ends at
+// the first crossing.
+TEST(FieldPropagatorRungeKuttaNavigation, DoesNotAimOnArcsThatBendBack)
+{
+  using Propagator = fieldPropagatorRungeKutta<BendingBackMagneticField, BendingBackRkDriver, double, PlaneNavigator>;
+  constexpr int charge     = -1;
+  const double mass        = copcore::units::kElectronMassC2;
+  const double momentum    = 0.1 * copcore::units::MeV;
+  const double kinE        = std::sqrt(momentum * momentum + mass * mass) - mass;
+  const double momentumMag = std::sqrt(kinE * (kinE + 2.0 * mass)); // as the propagator computes it
+  const BendingBackMagneticField field{momentumMag};
+  constexpr double planeY = 0.055;
+
+  // Arc length along the curve up to its first crossing of the plane, at x in (0.5, 1) mm
+  double lo = 0.5, hi = 1.0;
+  for (int i = 0; i < 100; ++i) {
+    const double mid                                          = 0.5 * (lo + hi);
+    (BendingBackMagneticField::Curve(mid) < planeY ? lo : hi) = mid;
+  }
+  const double crossingX = 0.5 * (lo + hi);
+  double crossingArc     = 0.0;
+  constexpr int kPieces  = 10000;
+  for (int i = 0; i < kPieces; ++i) {
+    const double slope = BendingBackMagneticField::Slope((i + 0.5) * crossingX / kPieces);
+    crossingArc += std::sqrt(1.0 + slope * slope) * crossingX / kPieces;
+  }
+
+  vecgeom::Vector3D<double> position = {0.0, 0.0, 0.0};
+  vecgeom::Vector3D<double> direction =
+      vecgeom::Vector3D<double>{1.0, BendingBackMagneticField::Slope(0.0), 0.0}.Unit();
+  vecgeom::Vector3D<double> momentumVec = momentumMag * direction;
+  vecgeom::Vector3D<double> fieldValue  = field.Evaluate(position);
+  const double safeLength               = Propagator::ComputeSafeLength(momentumVec, fieldValue, charge);
+  PlaneNavigator::Reset({0.0, 1.0, 0.0}, planeY);
+  const auto currentState = MakeState(kParentNavIndex, false);
+  vecgeom::NavigationState nextState;
+  long hitSurfaceIndex = -1;
+  bool propagated      = false;
+  int itersDone        = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(position, 0.0);
+  const double moved = Propagator::ComputeStepAndNextVolume(
+      field, kinE, mass, charge, /*physicsStep=*/4.027464, safeLength, position, direction, currentState, nextState,
+      hitSurfaceIndex, propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
+
+  EXPECT_TRUE(propagated);
+  EXPECT_TRUE(nextState.IsOnBoundary());
+  EXPECT_NEAR(position[1], planeY, 1.0e-12);
+  EXPECT_NEAR(position[0], crossingX, 0.01);
+  EXPECT_NEAR(moved, crossingArc, 0.01);
 }
 
 // Without such a face, the first chord of a step that starts on a boundary is refined as any other: the crossing of the

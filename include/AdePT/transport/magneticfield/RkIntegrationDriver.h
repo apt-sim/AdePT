@@ -47,9 +47,9 @@ public:
   //   1. Vector3D version
   // template <class Stepper_t, class Equation_t, class MagField_t>
   //
-  // If maxFieldSq is given, it is raised to the largest squared magnitude of the field that the integration used: at
-  // the start and at every point where the accepted steps evaluated it. It bounds the field along the accepted arc as
-  // far as the integration resolves it.
+  // If maxFieldSq is given, maxFieldSq[0] is raised to the largest squared magnitude of the field that the integration
+  // used, at the start and at every point where the accepted steps evaluated it, and maxFieldSq[1] to that of its
+  // component across the momentum. They bound the field along the accepted arc as far as the integration resolves it.
   template <int Verbose = 1>
   static inline __host__ __device__ Real_t Advance(vecgeom::Vector3D<double> &position,
                                                    vecgeom::Vector3D<double> &momentumVec, Int_t const &charge,
@@ -127,11 +127,13 @@ inline __host__ __device__ Real_t RkIntegrationDriver<Stepper_t, Real_t, Int_t, 
   do {
     Real_t hnext;
 
-    Real_t stepFieldSq = 0.;
-    goodStep =
-        IntegrateStep(yStart, dydx, chargeInt, stepAdvance, htry, magField, yEnd, dydx_next, hnext, &stepFieldSq);
+    Real_t stepFieldSq[2] = {0., 0.};
+    goodStep = IntegrateStep(yStart, dydx, chargeInt, stepAdvance, htry, magField, yEnd, dydx_next, hnext, stepFieldSq);
     // A rejected trial does not belong to the accepted arc
-    if (goodStep && maxFieldSq) *maxFieldSq = vecgeom::Max(*maxFieldSq, stepFieldSq);
+    if (goodStep && maxFieldSq) {
+      maxFieldSq[0] = vecgeom::Max(maxFieldSq[0], stepFieldSq[0]);
+      maxFieldSq[1] = vecgeom::Max(maxFieldSq[1], stepFieldSq[1]);
+    }
 
     allFailed = allFailed && !goodStep;
 

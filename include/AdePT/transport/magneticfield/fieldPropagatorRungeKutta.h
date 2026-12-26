@@ -74,8 +74,9 @@ public:
   static constexpr double kRepeatedRetryFraction = 0.5;
 
   /// Outside the geometry safety, no arc turns by more than half a turn about the field (the turn cap, see the
-  /// implementation). A longer arc is integrated again with kTurnCapFraction of half a turn (0.45 turns) at the largest
-  /// turning rate found in the call, and every later arc of the call is limited to that length.
+  /// implementation), unless the helix of the track is narrower than deltaIntersection. A longer arc is integrated
+  /// again with kTurnCapFraction of half a turn (0.45 turns) at the largest turning rate found in the call, and every
+  /// later arc of the call is limited to that length.
   static constexpr double kTurnCapFraction = 0.9;
 
   /// sqrt(3.2): length of the arcs integrated outside the geometry safety, in units of safeLength. Along an arc of
@@ -111,7 +112,7 @@ protected:
                                                          double arcLength);
 
   /// @brief Turning rate of the track about a field of squared magnitude @p fieldSq, |q| |B| / p (radians per unit
-  /// length)
+  /// length). With the squared magnitude of the field across the momentum, it is the curvature of the track.
   static inline __host__ __device__ double TurnRate(double fieldSq, int charge, double invMomentumMag);
 
   // True if the navigator has its own CrossedSurfaceNormal (the fake navigators of the host unit tests do)
@@ -473,10 +474,11 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
     Real_t dydx_end[Nvar]; // not reused at the moment, but could be used for FSAL between cord integrations
                            // Integrate the step.
     Real_t arcAdvanced;
-    Real_t arcFieldSq = 0.; ///< largest squared field magnitude that the integration of the arc used
+    // Largest squared magnitudes of the field and of its component across the momentum that the integration used
+    Real_t arcFieldSq[2] = {0., 0.};
     if constexpr (std::is_same<Real_t, double>::value) {
       arcAdvanced = RkDriver_t::Advance(endPosition, endMomentumVec, charge, Real_t(safeArc), magField, dydx_end,
-                                        last_good_step, kMaxTrials, chordIters, &arcFieldSq);
+                                        last_good_step, kMaxTrials, chordIters, arcFieldSq);
     } else {
       // Mixed precision: integrate the distance moved since the chord start instead of the
       // absolute position. Float cannot resolve small steps on top of meter-scale coordinates
@@ -485,7 +487,7 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
       const OffsetMagneticField<Field_t> offsetField(magField, endPosition);
       vecgeom::Vector3D<double> displacement(0., 0., 0.);
       arcAdvanced = RkDriver_t::Advance(displacement, endMomentumVec, charge, Real_t(safeArc), offsetField, dydx_end,
-                                        last_good_step, kMaxTrials, chordIters, &arcFieldSq);
+                                        last_good_step, kMaxTrials, chordIters, arcFieldSq);
       endPosition += displacement;
     }
 
@@ -534,12 +536,19 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
     // does not bound it, as the field can be stronger in between, and a field that the integration does not see does
     // not bend the integrated track either. An arc outside the geometry safety that turns by more than half a turn is
     // integrated again with 0.45 turns at the largest turning rate found in this call, and every later arc of the call
-    // is limited to that length (above).
-    double turn = 0.;
+    // is limited to that length (above). A helix narrower than deltaIntersection, of radius curvature / turnRate^2,
+    // follows a straight line within the accuracy of a crossing: its arcs are not limited, as those of a track that
+    // moves along the field and does not bend.
+    double turn = 0.; ///< turn about the field, of a limited arc
+    double bend = 0.; ///< bound on the turn of the direction along the arc
     if (!insideSafety) {
-      const double turnRate = TurnRate(double(arcFieldSq), charge, inv_momentumMag);
-      maxTurnRate           = vecgeom::Max(maxTurnRate, turnRate);
-      turn                  = double(arcAdvanced) * turnRate;
+      const double turnRate  = TurnRate(double(arcFieldSq[0]), charge, inv_momentumMag);
+      const double curvature = TurnRate(double(arcFieldSq[1]), charge, inv_momentumMag);
+      bend                   = double(arcAdvanced) * curvature;
+      if (2. * curvature >= fieldConstants::deltaIntersection * turnRate * turnRate) {
+        maxTurnRate = vecgeom::Max(maxTurnRate, turnRate);
+        turn        = double(arcAdvanced) * turnRate;
+      }
       if (turn > copcore::units::kPi) {
         current_state.CopyTo(&next_state);
         next_state.SetBoundaryState(false);
@@ -781,9 +790,14 @@ inline __host__ __device__ double fieldPropagatorRungeKutta<Field_t, RkDriver_t,
         // The aim applies to arcs that turn by at most half a turn about the field, as all arcs that reach a crossing
         // do (turn cap, above). On a longer arc, as on a helix narrower than deltaChord, whose arcs no chord check
         // shortens, the track can cross the surface, leave it and cross it again, where the Hermite curve does not: the
-        // chord of an arc aimed past these crossings would miss the surface, and the track would skip them.
+        // chord of an arc aimed past these crossings would miss the surface, and the track would skip them. The aim
+        // also needs an arc that bends one way. An arc whose direction turns by less than half the bound on its turn
+        // (bend) bends back, as where the field reverses inside it, where the track can cross the surface three times
+        // as well, or passes a field much stronger than at its ends. Both are refined at the chord fraction. Along a
+        // helix of up to half a turn, the direction turns by at least 2 / pi of that bound, and the aim applies.
         assert(turn <= copcore::units::kPi);
-        if (!aimedRefinement) {
+        const double netTurn = 2. * asin(vecgeom::Min(0.5 * (endDirection - direction).Mag(), 1.));
+        if (!aimedRefinement && netTurn >= 0.5 * bend) {
           if (CrossedSurfaceNormal(crossing, current_state, next_state, normal) &&
               HermiteAimedArc(position, direction, endPosition, endDirection, double(arcAdvanced), crossing, normal,
                               fraction, chordDistance, fieldConstants::deltaIntersection, aimedArc) &&
