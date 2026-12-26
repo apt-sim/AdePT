@@ -2375,6 +2375,49 @@ TEST(FieldPropagatorRungeKuttaNavigation, DoesNotLimitTheArcsOfATrackMovingAlong
   EXPECT_EQ(RecordingRkDriver::calls, 1u);
 }
 
+// As above in mixed precision, with the float RK driver of the kernels and a field of (1, 1, 1) T: an electron of
+// 0.87 MeV/c moves along it, 0.1 mm from a plane parallel to it, and its 2 m step takes the full length in one call.
+// The field across the momentum was computed as |B|^2 - (B.p / p)^2, which cancels: its float residual limited the
+// arcs with the turn cap, and the call ended after 42 mm.
+TEST(FieldPropagatorRungeKuttaNavigation, DoesNotLimitTheArcsOfATrackMovingAlongTheFieldInMixedPrecision)
+{
+  using Field         = UniformMagneticField;
+  using AnchoredField = OffsetMagneticField<Field>;
+  using Equation      = MagneticFieldEquation<AnchoredField>;
+  using Stepper       = DormandPrinceRK45<Equation, AnchoredField, kNvar, float>;
+  using Driver        = RkIntegrationDriver<Stepper, float, int, Equation, AnchoredField>;
+  using Propagator    = fieldPropagatorRungeKutta<Field, Driver, float, PlaneNavigator>;
+  const float tesla   = float(copcore::units::tesla);
+  const Field field(vecgeom::Vector3D<float>(tesla, tesla, tesla));
+  constexpr int charge                  = -1;
+  const double mass                     = copcore::units::kElectronMassC2;
+  const double momentum                 = std::sqrt(3.0) * 0.5 * copcore::units::MeV;
+  const double kinE                     = std::sqrt(momentum * momentum + mass * mass) - mass;
+  const double physicsStep              = 2.0 * copcore::units::meter;
+  vecgeom::Vector3D<double> position    = {0.0, 0.0, 0.0};
+  vecgeom::Vector3D<double> direction   = vecgeom::Vector3D<double>{1.0, 1.0, 1.0}.Unit();
+  vecgeom::Vector3D<double> momentumVec = std::sqrt(kinE * (kinE + 2.0 * mass)) * direction;
+  vecgeom::Vector3D<float> fieldValue   = field.Evaluate(0.f, 0.f, 0.f);
+  const double safeLength               = Propagator::ComputeSafeLength(momentumVec, fieldValue, charge);
+  PlaneNavigator::Reset(vecgeom::Vector3D<double>{1.0, -1.0, 0.0}.Unit(), 0.1);
+  PlaneNavigator::exactSafety = true;
+
+  const auto currentState = MakeState(kParentNavIndex, false);
+  vecgeom::NavigationState nextState;
+  long hitSurfaceIndex = -1;
+  bool propagated      = false;
+  int itersDone        = 0;
+  SafetyCache safetyCache;
+  safetyCache.Refresh(position, PlaneNavigator::ComputeSafety(position, currentState, physicsStep));
+  const double moved = Propagator::ComputeStepAndNextVolume(
+      field, kinE, mass, charge, physicsStep, safeLength, position, direction, currentState, nextState, hitSurfaceIndex,
+      propagated, safetyCache, /*maxIterations=*/10, itersDone, 0, false);
+
+  EXPECT_TRUE(propagated);
+  EXPECT_NEAR(moved, physicsStep, 1.0e-5 * physicsStep);
+  EXPECT_FALSE(nextState.IsOnBoundary());
+}
+
 // An electron in a uniform 3.8 T field moves across it on a circle of radius 1.3 deltaChord. Its first arc turns by
 // 0.99 pi, within the turn cap, and its chord, 1.28 deltaChord from it, is retried. Towards half a turn the chord
 // distance grows more slowly than with the square of the arc: the retry, 0.86 pi, is still 1.01 deltaChord from its
